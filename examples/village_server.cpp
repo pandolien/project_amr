@@ -94,7 +94,8 @@ int main(int argc, char** argv) {
             int w = 0;
             if (sscanf(line, "%*s %d %d", &id, &w) == 2) world.SetWeapon(id, w);
         } else if (strcmp(cmd, "attack") == 0) {
-            if (sscanf(line, "%*s %d", &id) == 1) world.Attack(id);
+            int melee = 0;
+            if (sscanf(line, "%*s %d %d", &id, &melee) >= 1) world.Attack(id, melee != 0);
         } else if (strcmp(cmd, "enter") == 0) {
             if (sscanf(line, "%*s %d", &id) == 1) world.Enter(id);
         } else if (strcmp(cmd, "input") == 0) {

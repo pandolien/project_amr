@@ -408,22 +408,25 @@ bool PlayerWorld::taser(Player* a) {
     return hitP != NULL || hitE != NULL;
 }
 
-bool PlayerWorld::Attack(int id) {
+bool PlayerWorld::Attack(int id, bool melee) {
     Player* a = Find(id);
-    if (!a || a->dead || a->stun > 0 || a->attackCd > 0) return false;
+    if (!a || a->dead || a->stun > 0) return false;
+    const bool gun = a->weapon >= 3 && !melee;   // 총을 들고 melee 를 요청하면 평타(검)로 친다
+    if (gun ? a->attackCd > 0 : a->meleeCd > 0) return false;
     double reach, cosCone, cooldown;
     int damage;
-    WeaponStats(a->weapon, &reach, &cosCone, &damage, &cooldown);
-    a->attackCd = cooldown;
+    WeaponStats(gun ? a->weapon : (a->weapon >= 3 ? 0 : a->weapon), &reach, &cosCone, &damage, &cooldown);
+    if (gun) a->attackCd = cooldown; else a->meleeCd = cooldown;   // 총과 근접은 쿨다운을 따로 센다
+    a->lastMelee = !gun && a->weapon >= 3;
     a->atkId++;   // 헛스윙도 휘두른 것
     a->swing = kSwingTime();
-    if (a->weapon == 3) {
+    if (gun && a->weapon == 3) {
         if (a->grenades <= 0) return false;
         launch(a);
         if (--a->grenades <= 0) a->weapon = 0;   // 다 쏘면 유탄 발사기는 사라지고 검으로 돌아간다
         return false;
     }
-    if (a->weapon == 4) return taser(a);
+    if (gun && a->weapon == 4) return taser(a);
     const double fx = sin(a->inYaw), fy = -cos(a->inYaw);
     const int zone = RoomAt(a->x, a->y);
     Player* best = NULL;
@@ -514,6 +517,7 @@ String PlayerWorld::StateItems() const {
             if (p.weapon == 3) aimPoint(p, &ax, &ay);
             snprintf(buf, sizeof(buf), ",\"tx\":%.2f,\"ty\":%.2f", ax, ay); out += buf;
         }
+        if (p.lastMelee && p.weapon >= 3) out += ",\"mk\":1";   // 총을 든 채 친 평타: 화면은 칼 휘두르는 동작, 전기침 선은 그리지 않는다
         if (p.smoke) out += ",\"sm\":1";
         if (p.stun > 0) out += ",\"st\":1";
         if (p.dead) { snprintf(buf, sizeof(buf), ",\"d\":%d", static_cast<int>(p.respawnLeft * 10 + 0.5)); out += buf; }   // 쓰러져 있으면 다시 나타나기까지 남은 시간(0.1 초 단위)
@@ -753,6 +757,7 @@ void PlayerWorld::Step(double dt) {
         }
         p.yaw = p.inYaw;
         if (p.attackCd > 0) p.attackCd -= dt;
+        if (p.meleeCd > 0) p.meleeCd -= dt;
         if (p.swing > 0) { p.swing -= dt; if (p.swing < 0) p.swing = 0; }
         p.sinceHit += dt;
         if (p.hp < kMaxHp) {   // 치료 상자: 다친 사람이 같은 층에서 가까이 오면 체력을 채워 주고 상자는 한동안 사라진다
@@ -963,7 +968,8 @@ bool Players::Command(const String& line) {
             return ok;
         }
     } else if (strcmp(cmd, "attack") == 0) {
-        if (sscanf(line.c_str(), "%*s %d", &id) == 1) return world_.Attack(id);
+        int melee = 0;
+        if (sscanf(line.c_str(), "%*s %d %d", &id, &melee) >= 1) return world_.Attack(id, melee != 0);
     } else if (strcmp(cmd, "enter") == 0) {
         if (sscanf(line.c_str(), "%*s %d", &id) == 1) return world_.Enter(id);
     }

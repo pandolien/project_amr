@@ -194,7 +194,7 @@ wss.on('connection', function (ws, req) {
       const now = Date.now();
       if (now - (c.lastAttack || 0) < 250) return;
       c.lastAttack = now;
-      toChild('attack ' + c.id);
+      toChild('attack ' + c.id + (m.melee ? ' 1' : ''));   // melee: 총을 든 채로 평타(검)를 친다
     } else if (m.type === 'enter' && c.id) {   // 문 앞에서 B: 건물에 들어가고 나온다 (0.4 초에 한 번까지)
       const now = Date.now();
       if (now - (c.lastEnter || 0) < 400) return;

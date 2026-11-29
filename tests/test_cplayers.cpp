@@ -297,6 +297,20 @@ void testEnemies() {
     w2.Find(2)->x = 10; w2.Find(2)->y = 0;
     w2.SetInput(1, 0, 0, 0, 1.5707963);   // +x 쪽: 5 m 앞에 벽
     check(!w2.Attack(1) && w2.Find(2)->stun <= 0, "벽 뒤의 사람은 못 맞힌다");
+    // 총을 들고 있어도 평타(근접)는 칠 수 있다: 총 쿨다운과 근접 쿨다운은 따로다
+    PlayerWorld w3;
+    w3.SetMaxPlayers(4);
+    w3.Join(1, "a"); w3.Join(2, "b");
+    w3.Find(1)->x = 0; w3.Find(1)->y = 0; w3.Find(2)->x = 0; w3.Find(2)->y = 1.2;   // 1.2 m 앞
+    w3.Find(1)->hasRanged = true;
+    w3.SetWeapon(1, 4);
+    w3.SetInput(1, 0, 0, 0, 3.14159265);   // +y 쪽
+    w3.Attack(1);   // 테이저를 쏜다 (다음 발까지 8 초)
+    w3.Find(2)->stun = 0; w3.Find(2)->hp = 100;
+    check(w3.Attack(1, true) && near(w3.Find(2)->hp, 90), "테이저건을 들고 있어도 평타(근접)는 검 피해로 바로 칠 수 있다");
+    w3.Step(0.7); w3.Find(2)->hp = 100;
+    w3.SetWeapon(1, 0);
+    check(w3.Attack(1) && near(w3.Find(2)->hp, 90), "테이저를 쏜 직후 검으로 바꿔도 바로 벤다 (쿨다운이 따로)");
     // 유탄: 떨어진 자리에서 연막이 퍼진다 (범위 안 사람의 smoke, 기절은 없다)
     {
         PlayerWorld w3;

@@ -32,6 +32,8 @@ struct Player {
     int sayId;              // 말할 때마다 하나씩 늘어난다 (받는 쪽이 새 말인지 알아보게)
     double hp;              // 체력 0..kMaxHp. 0 이 되면 시작 위치에서 가득 채워 다시 나타난다
     double sinceHit;        // 마지막으로 맞은 뒤 지난 시간 (s). 체력은 저절로 차지 않는다 (치료 상자로만 회복)
+    double meleeCd;         // 근접(평타) 다음 공격까지 남은 시간 (s). 총 쿨다운(attackCd)과 따로 센다
+    bool lastMelee;         // 마지막 공격이 총을 든 채 친 평타였는가 (화면 동작 구분용)
     double attackCd;        // 다음 공격까지 남은 시간 (s)
     int weapon;             // 0 검, 1 창, 2 도끼
     String armModel, weaponModel;   // 데스크톱 화면에 올린 팔/무기 모델 이름 (Players 가 채운다)
@@ -49,7 +51,7 @@ struct Player {
     double animT;               // 걷기/달리기 동작의 재생 시각 (s)
     double lastX, lastY;        // 지난 틱의 위치 (속도로 동작을 고른다)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0) {}
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), meleeCd(0), lastMelee(false), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0) {}
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -132,7 +134,7 @@ public:
     int WallCount() const { return static_cast<int>(walls_.size()); }
     bool ParsePortals(const String& text, String* error);          // portals.txt: 방과 가구(막히는 가구는 장애물 원이 된다)
     bool Jump(int id);                                             // 스페이스: 땅에 있을 때만 뛰어오른다
-    bool Attack(int id);                                           // F 키: 앞쪽 가까운 접속자 한 명을 때린다 (같은 방/마을 안에서만). 맞혔으면 true
+    bool Attack(int id, bool melee = false);                                           // F 키: 앞쪽 가까운 접속자 한 명을 때린다 (같은 방/마을 안에서만). 맞혔으면 true
     bool Enter(int id);                                            // B 키: 문 앞이면 들어가거나 나온다. 옮겼으면 true
     int RoomAt(double x, double y) const;                          // 이 자리가 들어 있는 방 번호 (밖이면 -1)
     int RoomCount() const { return static_cast<int>(rooms_.size()); }

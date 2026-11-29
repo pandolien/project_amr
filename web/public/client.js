@@ -567,13 +567,13 @@ function onState(s) {
     if (p.id === myId) showDead(e.dead ? p.d / 10 : -1);
     if (e.hpSprite && p.w !== undefined) {
       setWeapon(e, p.w);
-      if (p.ak !== e.lastAk && p.w === 4 && p.tx !== undefined) addTracer(e, p.tx, p.ty);   // 테이저건: 전기침이 닿은 자리까지 파란 선
+      if (p.ak !== e.lastAk && p.w === 4 && !p.mk && p.tx !== undefined) addTracer(e, p.tx, p.ty);   // 테이저건: 전기침이 닿은 자리까지 파란 선
       if (p.id === myId && p.rg && !e.rg) { if (e.rg === false) showToast('유탄 발사기(4번)와 테이저건(5번)을 얻었습니다!'); }
       if (p.id === myId) e.rg = !!p.rg;
-      if (p.ak !== e.lastAk) { e.lastAk = p.ak; e.swingLen = e.swing = SWINGS[e.weaponId] || SWING; e.slashDir = -(e.slashDir || -1); }   // 검은 번갈아 가로로 벤다: 1타 오른쪽→왼쪽, 2타 왼쪽→오른쪽
+      if (p.ak !== e.lastAk) { e.lastAk = p.ak; e.swingLen = e.swing = (p.mk ? SWINGS[0] : SWINGS[e.weaponId]) || SWING; e.slashDir = -(e.slashDir || -1); }   // 검은 번갈아 가로로 벤다: 1타 오른쪽→왼쪽, 2타 왼쪽→오른쪽
       if (p.id === myId) { setSmoke(!!p.sm); setStunHud(!!p.st); aim = p.w === 3 && !e.dead && p.tx !== undefined ? [p.tx, p.ty, p.z - (p.jh || 0)] : null; }
       e.stunned = !!p.st;
-      if (p.id === myId) $('wpn').textContent = IS_TOUCH ? '무기: ' + WEAPON_NAMES[p.w] + (p.gr > 0 ? '  · 유탄 ' + p.gr + '발' : '') : '무기: ' + WEAPON_NAMES[p.w] + '  (1 검 · 2 창 · 3 도끼' + (p.gr > 0 ? ' · 4 유탄 ' + p.gr + '발' : '') + (p.rg ? ' · 5 테이저' : '') + ')';
+      if (p.id === myId) $('wpn').textContent = IS_TOUCH ? '무기: ' + WEAPON_NAMES[p.w] + (p.gr > 0 ? '  · 유탄 ' + p.gr + '발' : '') : '무기: ' + WEAPON_NAMES[p.w] + '  (1 검 · 2 창 · 3 도끼' + (p.gr > 0 ? ' · 4 유탄 ' + p.gr + '발' : '') + (p.rg ? ' · 5 테이저' : '') + ')' + (p.w >= 3 ? '  · V/우클릭 평타' : '');
     }
     if (e.hpSprite && p.hp !== undefined) {
       drawHp(e, p.hp);
@@ -721,6 +721,7 @@ window.addEventListener('keydown', (e) => {
   if (/^Digit[12345]$/.test(e.code) && !e.repeat) { if (ws && ws.readyState === 1 && myId) ws.send(JSON.stringify({ type: 'weapon', w: Number(e.code.slice(5)) - 1 })); return; }
   if (e.code === 'Space' && !e.repeat) { e.preventDefault(); if (ws && ws.readyState === 1 && myId) ws.send(JSON.stringify({ type: 'jump' })); return; }
   if (e.code === 'KeyF' && !e.repeat) { attack(); return; }
+  if (e.code === 'KeyV' && !e.repeat) { meleeAttack(); return; }
   if (e.code === 'KeyB' && !e.repeat) { if (ws && ws.readyState === 1 && myId) ws.send(JSON.stringify({ type: 'enter' })); return; }
   keys.add(e.code);
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
@@ -728,7 +729,9 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 function attack() { if (ws && ws.readyState === 1 && myId) ws.send(JSON.stringify({ type: 'attack' })); }
-renderer.domElement.addEventListener('mousedown', (e) => { if (locked && e.button === 0) attack(); });
+function meleeAttack() { if (ws && ws.readyState === 1 && myId) ws.send(JSON.stringify({ type: 'attack', melee: true })); }   // 총을 든 채로도 치는 평타
+renderer.domElement.addEventListener('mousedown', (e) => { if (!locked) return; if (e.button === 0) attack(); else if (e.button === 2) meleeAttack(); });   // 왼쪽 클릭: 든 무기, 오른쪽 클릭: 평타
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === renderer.domElement; $('hint').hidden = locked || !myId || IS_TOUCH; });
 renderer.domElement.addEventListener('click', () => { if (myId && !IS_TOUCH && !locked && renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); });
 document.addEventListener('mousemove', (e) => {
@@ -759,6 +762,7 @@ function startTouch() {
     #stick { left: calc(22px + env(safe-area-inset-left)); bottom: calc(70px + env(safe-area-inset-bottom)); width: 132px; height: 132px; }
     #stick i { position: absolute; width: 58px; height: 58px; border-radius: 50%; background: rgba(255,255,255,.7); left: 37px; top: 37px; pointer-events: none; }
     #tAtk { right: calc(26px + env(safe-area-inset-right)); bottom: calc(60px + env(safe-area-inset-bottom)); width: 92px; height: 92px; font-size: 18px; background: rgba(200,50,50,.6); }
+    #tMelee { right: calc(130px + env(safe-area-inset-right)); bottom: calc(112px + env(safe-area-inset-bottom)); width: 56px; height: 56px; font-size: 13px; background: rgba(230,150,40,.6); }
     #tJump { right: calc(130px + env(safe-area-inset-right)); bottom: calc(40px + env(safe-area-inset-bottom)); width: 66px; height: 66px; font-size: 14px; }
     #tEnter { right: calc(26px + env(safe-area-inset-right)); bottom: calc(170px + env(safe-area-inset-bottom)); width: 56px; height: 56px; font-size: 13px; border-radius: 14px; }
     #tChat { right: calc(96px + env(safe-area-inset-right)); bottom: calc(170px + env(safe-area-inset-bottom)); width: 56px; height: 56px; font-size: 13px; border-radius: 14px; }
@@ -795,6 +799,7 @@ function startTouch() {
     b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
   };
   press(mk('tAtk', '공격'), attack, 140);
+  press(mk('tMelee', '평타'), meleeAttack, 300);
   press(mk('tJump', '점프'), () => send({ type: 'jump' }));
   press(mk('tEnter', '들어가기'), () => send({ type: 'enter' }));
   press(mk('tChat', '말하기'), () => { const t = window.prompt('말하기 (60자까지)'); if (t && t.trim()) send({ type: 'chat', text: t.trim().slice(0, 60) }); });
