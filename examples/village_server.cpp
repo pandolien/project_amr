@@ -16,6 +16,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 
 #include "CBase/File.h"
@@ -42,6 +43,7 @@ void PrintState(const PlayerWorld& w, double t) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    srand(static_cast<unsigned>(time(NULL)));   // 유탄 종류, 부활 자리, 적의 서성임이 켤 때마다 달라지게
     const String dir = argc > 1 ? argv[1] : "Data/Object";
     PlayerWorld world;
     if (argc > 2) world.SetSpawn(atof(argv[2]), argc > 3 ? atof(argv[3]) : 0.0);

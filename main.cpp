@@ -1152,6 +1152,7 @@ public:
     // 그래서 이 3D 화면에도 접속자가 보이고, 웹에는 (--npc 로 연) 순찰 주민도 같이 보인다.
     void setupGame(const Options& o) {
         if (o.servePort <= 0) return;
+        srand(static_cast<unsigned>(time(nullptr)));   // 유탄 종류, 부활 자리, 적의 서성임이 켤 때마다 달라지게
         if (o.dataDir.empty()) { logError(QString::fromUtf8("--serve: 마을 데이터 폴더를 찾지 못했습니다 (파일을 직접 열었으면 --serve 는 쓸 수 없습니다)")); return; }
         simul::String err, text;
         simul::Array<unsigned char> b;

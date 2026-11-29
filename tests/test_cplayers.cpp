@@ -314,6 +314,7 @@ void testEnemies() {
         if (w3.Find(2)->stun > 0) sawStun = true;
         if (w3.Find(2)->smoke) sawSmoke = true;
         check(w3.Find(2)->stun > 0 || w3.Find(2)->smoke, "터진 자리 가까이 있으면 기절하거나 연막 속에 든다");
+        if (w3.Find(2)->smoke) check(w3.Find(2)->stun <= 0, "연막 속에서는 기절하지 않는다");
         if (w3.Find(2)->smoke) { w3.Step(10.0); check(!w3.Find(2)->smoke, "연막은 한참 뒤 걷힌다"); }
     }
     check(sawStun && sawSmoke, "기절탄과 연막탄이 무작위로 나온다");
