@@ -32,9 +32,8 @@ struct Player {
     int sayId;              // 말할 때마다 하나씩 늘어난다 (받는 쪽이 새 말인지 알아보게)
     double hp;              // 체력 0..kMaxHp. 0 이 되면 시작 위치에서 가득 채워 다시 나타난다
     double sinceHit;        // 마지막으로 맞은 뒤 지난 시간 (s). 체력은 저절로 차지 않는다 (치료 상자로만 회복)
-    double meleeCd;         // 근접(평타) 다음 공격까지 남은 시간 (s). 총 쿨다운(attackCd)과 따로 센다
     bool lastMelee;         // 마지막 공격이 총을 든 채 친 평타였는가 (화면 동작 구분용)
-    double attackCd;        // 다음 공격까지 남은 시간 (s)
+    double cd[5];           // 무기마다 따로 센 다음 공격까지 남은 시간 (s). 번호는 weapon 과 같다 (검 0 .. 테이저 4)
     int weapon;             // 0 검, 1 창, 2 도끼
     String armModel, weaponModel;   // 데스크톱 화면에 올린 팔/무기 모델 이름 (Players 가 채운다)
     int weaponShown;                // weaponModel 이 어느 무기인지 (-1 이면 없음)
@@ -51,7 +50,7 @@ struct Player {
     double animT;               // 걷기/달리기 동작의 재생 시각 (s)
     double lastX, lastY;        // 지난 틱의 위치 (속도로 동작을 고른다)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), meleeCd(0), lastMelee(false), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0) {}
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -92,6 +91,72 @@ struct Enemy {
     double wx, wy, wanderLeft;   // 서성이는 목표와 그 시간
 };
 
+class PlayerWorld;
+
+// 무기 한 종류 = 클래스 하나. 무기마다 닿는 거리, 피해, 쿨다운(그리고 쿨다운 시계는 플레이어가 무기마다 따로 갖는다)과 쓰는 방식이 다르다.
+// 무기 객체는 상태가 없다 (남은 쿨다운, 유탄 수 같은 것은 Player 에 있다).
+class Weapon {
+public:
+    virtual ~Weapon() {}
+    virtual int Id() const = 0;                       // 0 검, 1 창, 2 도끼, 3 유탄 발사기, 4 테이저건
+    virtual double Reach() const = 0;                 // 닿는 거리 (m)
+    virtual double CosCone() const { return 0.0; }    // 앞쪽 각도의 cos (작을수록 넓게 휘두른다)
+    virtual int Damage() const = 0;
+    virtual double Cooldown() const = 0;              // 다시 쓰기까지 (s)
+    virtual bool IsRanged() const { return false; }   // 총: 적을 쓰러뜨려야 얻는다. 쓰는 사람의 평타와는 별개
+    virtual bool CanEquip(const Player& p) const { (void)p; return true; }
+    virtual bool Use(PlayerWorld& w, Player* a) const = 0;   // 한 번 쓴다. 맞혔으면 true
+};
+
+class MeleeWeapon : public Weapon {   // 검, 창, 도끼: 앞쪽 부채꼴 안의 가장 가까운 한 명을 벤다
+public:
+    bool Use(PlayerWorld& w, Player* a) const;
+};
+class Sword : public MeleeWeapon {
+public:
+    int Id() const { return 0; }
+    double Reach() const { return 1.8; }
+    double CosCone() const { return 0.5; }
+    int Damage() const { return 10; }
+    double Cooldown() const { return 0.6; }
+};
+class Spear : public MeleeWeapon {    // 멀리, 좁게
+public:
+    int Id() const { return 1; }
+    double Reach() const { return 2.8; }
+    double CosCone() const { return 0.85; }
+    int Damage() const { return 8; }
+    double Cooldown() const { return 0.8; }
+};
+class Axe : public MeleeWeapon {      // 가깝고 넓게, 아프지만 느리다
+public:
+    int Id() const { return 2; }
+    double Reach() const { return 1.5; }
+    double CosCone() const { return 0.3; }
+    int Damage() const { return 16; }
+    double Cooldown() const { return 1.1; }
+};
+class GrenadeLauncher : public Weapon {   // 연막탄 (피해 없음). 다 쏘면 사라진다
+public:
+    int Id() const { return 3; }
+    double Reach() const { return 14.0; }
+    int Damage() const { return 0; }
+    double Cooldown() const { return 2.0; }
+    bool IsRanged() const { return true; }
+    bool CanEquip(const Player& p) const;
+    bool Use(PlayerWorld& w, Player* a) const;
+};
+class Taser : public Weapon {             // 피해 없이 기절, 한 발 쏘면 8 초 뒤에야 다시 쏜다
+public:
+    int Id() const { return 4; }
+    double Reach() const { return 12.0; }
+    int Damage() const { return 0; }
+    double Cooldown() const { return 8.0; }
+    bool IsRanged() const { return true; }
+    bool CanEquip(const Player& p) const;
+    bool Use(PlayerWorld& w, Player* a) const;
+};
+
 class PlayerWorld {
 public:
     static const int kMaxHp = 100;        // 체력
@@ -105,8 +170,10 @@ public:
     static double kStunRadius() { return 3.5; }
     static const int kEnemyHp = 60;
     static const double kEnemyRespawn() { return 20.0; }
-    // 무기마다: 닿는 거리(m), 앞쪽 각도의 cos (작을수록 넓게 휘두른다), 피해, 다시 휘두르기까지(s)
-    static void WeaponStats(int w, double* reach, double* cosCone, int* damage, double* cooldown);
+    static const Weapon& WeaponOf(int w);   // 무기 번호 -> 무기 객체 (범위 밖이면 검)
+    bool Strike(Player* a, double reach, double cosCone, int damage);   // 앞쪽 부채꼴의 가장 가까운 사람/적 한 명을 친다 (근접 무기가 부른다)
+    bool Taser(Player* a) { return taser(a); }
+    void Launch(Player* a) { launch(a); }
     // 휘두르는 동안 팔과 무기의 자세 (웹 화면 client.js 와 같은 식). phi: 팔이 아래(0)에서 앞(1.57)·위(3.14)로 든 각도, rx: 무기가 앞으로 기운 각도, slide: 창이 앞으로 미끄러진 거리
     struct FighterPose { double phi, rx, slide; };
     static FighterPose PoseOf(int weapon, double swingLeft);

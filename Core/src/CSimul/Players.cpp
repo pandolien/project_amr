@@ -250,15 +250,31 @@ bool PlayerWorld::teleport(Player* p, double x, double y) const {
     return false;
 }
 
-void PlayerWorld::WeaponStats(int w, double* reach, double* cosCone, int* damage, double* cooldown) {
+const Weapon& PlayerWorld::WeaponOf(int w) {
+    static const Sword sword;
+    static const Spear spear;
+    static const Axe axe;
+    static const GrenadeLauncher launcher;
+    static const class Taser taser;
     switch (w) {
-        case 1: *reach = 2.8; *cosCone = 0.85; *damage = 8; *cooldown = 0.8; break;    // 창: 멀리, 좁게
-        case 2: *reach = 1.5; *cosCone = 0.3; *damage = 16; *cooldown = 1.1; break;    // 도끼: 가깝고 넓게, 아프지만 느리다
-        case 3: *reach = kGrenadeRange(); *cosCone = 0.0; *damage = 0; *cooldown = 2.0; break;   // 유탄 발사기
-        case 4: *reach = 12.0; *cosCone = 0.0; *damage = 0; *cooldown = 8.0; break;             // 테이저건: 피해 없이 기절, 한 발 쏘면 8 초 뒤에야 다시 쏜다
-        default: *reach = 1.8; *cosCone = 0.5; *damage = 10; *cooldown = 0.6; break;   // 검
+        case 1: return spear;
+        case 2: return axe;
+        case 3: return launcher;
+        case 4: return taser;
+        default: return sword;
     }
 }
+
+bool MeleeWeapon::Use(PlayerWorld& w, Player* a) const { return w.Strike(a, Reach(), CosCone(), Damage()); }
+bool GrenadeLauncher::CanEquip(const Player& p) const { return p.grenades > 0; }
+bool Taser::CanEquip(const Player& p) const { return p.hasRanged; }
+bool GrenadeLauncher::Use(PlayerWorld& w, Player* a) const {
+    if (a->grenades <= 0) return false;
+    w.Launch(a);
+    if (--a->grenades <= 0) a->weapon = 0;   // 다 쏘면 유탄 발사기는 사라지고 검으로 돌아간다
+    return false;
+}
+bool Taser::Use(PlayerWorld& w, Player* a) const { return w.Taser(a); }
 
 PlayerWorld::FighterPose PlayerWorld::PoseOf(int weapon, double swingLeft) {
     FighterPose f;
@@ -288,7 +304,7 @@ bool PlayerWorld::Jump(int id) {
 
 bool PlayerWorld::SetWeapon(int id, int w) {
     Player* p = Find(id);
-    if (!p || w < 0 || w >= kWeapons || (w == 3 && p->grenades <= 0) || (w == 4 && !p->hasRanged)) return false;
+    if (!p || w < 0 || w >= kWeapons || !WeaponOf(w).CanEquip(*p)) return false;
     p->weapon = w;
     return true;
 }
@@ -375,9 +391,7 @@ void PlayerWorld::stepEffects(double dt) {
 }
 
 bool PlayerWorld::taser(Player* a) {
-    double reach, cosCone, cooldown;
-    int damage;
-    WeaponStats(4, &reach, &cosCone, &damage, &cooldown);
+    const double reach = WeaponOf(4).Reach();
     const double fx = sin(a->inYaw), fy = -cos(a->inYaw), zb = a->z - a->jumpH;
     double blockT = reach;
     for (double s = 0.3; s <= reach; s += 0.3)
@@ -411,22 +425,19 @@ bool PlayerWorld::taser(Player* a) {
 bool PlayerWorld::Attack(int id, bool melee) {
     Player* a = Find(id);
     if (!a || a->dead || a->stun > 0) return false;
-    const bool gun = a->weapon >= 3 && !melee;   // 총을 들고 melee 를 요청하면 평타(검)로 친다
-    if (gun ? a->attackCd > 0 : a->meleeCd > 0) return false;
-    double reach, cosCone, cooldown;
-    int damage;
-    WeaponStats(gun ? a->weapon : (a->weapon >= 3 ? 0 : a->weapon), &reach, &cosCone, &damage, &cooldown);
-    if (gun) a->attackCd = cooldown; else a->meleeCd = cooldown;   // 총과 근접은 쿨다운을 따로 센다
-    a->lastMelee = !gun && a->weapon >= 3;
+    // 평타(melee): 총을 들고 있으면 검으로 친다. 아니면 든 무기가 그대로 나간다
+    const int w = (melee && WeaponOf(a->weapon).IsRanged()) ? 0 : a->weapon;
+    const Weapon& wp = WeaponOf(w);
+    if (a->cd[w] > 0) return false;   // 쿨다운은 무기마다 따로: 테이저를 쏜 직후에도 검은 바로 쓴다
+    a->cd[w] = wp.Cooldown();
+    a->lastMelee = w != a->weapon;
     a->atkId++;   // 헛스윙도 휘두른 것
     a->swing = kSwingTime();
-    if (gun && a->weapon == 3) {
-        if (a->grenades <= 0) return false;
-        launch(a);
-        if (--a->grenades <= 0) a->weapon = 0;   // 다 쏘면 유탄 발사기는 사라지고 검으로 돌아간다
-        return false;
-    }
-    if (gun && a->weapon == 4) return taser(a);
+    return wp.Use(*this, a);
+}
+
+bool PlayerWorld::Strike(Player* a, double reach, double cosCone, int damage) {
+    const int id = a->id;
     const double fx = sin(a->inYaw), fy = -cos(a->inYaw);
     const int zone = RoomAt(a->x, a->y);
     Player* best = NULL;
@@ -756,8 +767,7 @@ void PlayerWorld::Step(double dt) {
             continue;
         }
         p.yaw = p.inYaw;
-        if (p.attackCd > 0) p.attackCd -= dt;
-        if (p.meleeCd > 0) p.meleeCd -= dt;
+        for (int k = 0; k < kWeapons; k++) if (p.cd[k] > 0) p.cd[k] -= dt;
         if (p.swing > 0) { p.swing -= dt; if (p.swing < 0) p.swing = 0; }
         p.sinceHit += dt;
         if (p.hp < kMaxHp) {   // 치료 상자: 다친 사람이 같은 층에서 가까이 오면 체력을 채워 주고 상자는 한동안 사라진다

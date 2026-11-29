@@ -221,7 +221,7 @@ void testHp() {
     w.Step(0.7);
     check(w.Attack(1), "마지막 한 대");
     check(w.Find(2)->dead && near(w.Find(2)->hp, 0), "쓰러진다");
-    w.Find(1)->attackCd = 0;
+    for (int k = 0; k < PlayerWorld::kWeapons; k++) w.Find(1)->cd[k] = 0;
     check(!w.Attack(1), "쓰러진 사람은 때릴 수 없다");
     w.SetInput(2, 1, 0, 0, 0);
     w.Step(1.0);
@@ -311,6 +311,15 @@ void testEnemies() {
     w3.Step(0.7); w3.Find(2)->hp = 100;
     w3.SetWeapon(1, 0);
     check(w3.Attack(1) && near(w3.Find(2)->hp, 90), "테이저를 쏜 직후 검으로 바꿔도 바로 벤다 (쿨다운이 따로)");
+    // 무기마다 쿨다운이 따로다: 검을 휘두른 직후 도끼로 바꿔도 바로 치고, 검은 아직 쿨다운 중이다
+    w3.Step(1.0);
+    w3.Find(2)->hp = 100;
+    w3.SetWeapon(1, 0);
+    check(w3.Attack(1) && near(w3.Find(2)->hp, 90), "검으로 친다");
+    w3.SetWeapon(1, 2);
+    check(w3.Attack(1) && near(w3.Find(2)->hp, 74), "곧바로 도끼로 바꿔도 바로 친다 (도끼 피해 16)");
+    w3.SetWeapon(1, 0);
+    check(!w3.Attack(1), "검은 자기 쿨다운이 남아 있다");
     // 유탄: 떨어진 자리에서 연막이 퍼진다 (범위 안 사람의 smoke, 기절은 없다)
     {
         PlayerWorld w3;
