@@ -270,7 +270,7 @@ PlayerWorld::FighterPose PlayerWorld::PoseOf(int weapon, double swingLeft) {
 
 bool PlayerWorld::Jump(int id) {
     Player* p = Find(id);
-    if (!p || p->jumpH > 0 || p->jumpV > 0) return false;   // 공중에서는 다시 못 뛴다
+    if (!p || p->dead || p->jumpH > 0 || p->jumpV > 0) return false;   // 공중에서는 다시 못 뛴다
     p->jumpV = kJumpSpeed();
     return true;
 }
@@ -284,7 +284,7 @@ bool PlayerWorld::SetWeapon(int id, int w) {
 
 bool PlayerWorld::Attack(int id) {
     Player* a = Find(id);
-    if (!a || a->attackCd > 0) return false;
+    if (!a || a->dead || a->attackCd > 0) return false;
     double reach, cosCone, cooldown;
     int damage;
     WeaponStats(a->weapon, &reach, &cosCone, &damage, &cooldown);
@@ -297,7 +297,7 @@ bool PlayerWorld::Attack(int id) {
     double bestD = reach + 1;
     for (size_t i = 0; i < players_.size(); i++) {
         Player& t = players_[i];
-        if (t.id == id || RoomAt(t.x, t.y) != zone || fabs(t.z - a->z) > 1.5) continue;   // 같은 방/바깥, 같은 층만
+        if (t.id == id || t.dead || RoomAt(t.x, t.y) != zone || fabs(t.z - a->z) > 1.5) continue;   // 같은 방/바깥, 같은 층만
         const double dx = t.x - a->x, dy = t.y - a->y, d = sqrt(dx * dx + dy * dy);
         if (d > reach || d < 1e-6) continue;
         if ((dx * fx + dy * fy) / d < cosCone) continue;
@@ -306,12 +306,12 @@ bool PlayerWorld::Attack(int id) {
     if (!best) return false;
     best->hp -= damage;
     best->sinceHit = 0;
-    if (best->hp <= 0) {   // 쓰러지면 시작 위치에서 체력을 채워 다시 나타난다
-        double x = spawnX_, y = spawnY_;
-        best->x = -1e9;   // 자기 자신에게 막히지 않게 잠시 치워 둔다
-        if (findSpawn(&x, &y)) { best->x = x; best->y = y; best->z = GroundAt(x, y); best->jumpH = 0; best->jumpV = 0; }
-        else best->x = spawnX_;
-        best->hp = kMaxHp;
+    if (best->hp <= 0) {   // 쓰러진다: 그 자리에 누워 있다가 3 초 뒤 무작위 자리에서 체력을 채워 다시 나타난다
+        best->hp = 0;
+        best->dead = true;
+        best->respawnLeft = kRespawnTime();
+        best->fwd = best->side = best->run = 0;
+        best->swing = 0;
     }
     return true;
 }
@@ -365,7 +365,7 @@ bool PlayerWorld::isFree(double x, double y, int self, double margin, double zb)
         if (dx * dx + dy * dy < r * r) return false;
     }
     for (size_t i = 0; i < players_.size(); i++) {
-        if (players_[i].id == self) continue;
+        if (players_[i].id == self || players_[i].dead) continue;
         if (zb > -1e8 && fabs(players_[i].z - players_[i].jumpH - zb) > 1.5) continue;   // 다른 층 사람과는 겹쳐도 된다
         const double dx = x - players_[i].x, dy = y - players_[i].y, r = kPlayerGap + margin;
         if (dx * dx + dy * dy < r * r) return false;
@@ -388,6 +388,28 @@ bool PlayerWorld::findSpawn(double* ox, double* oy) const {
         }
     }
     return false;
+}
+
+bool PlayerWorld::randomSpawn(int self, double* ox, double* oy) const {
+    if (gw_ <= 0) return false;
+    const double x0 = ox_, y0 = oy_, w = gw_ * cell_, h = gh_ * cell_;
+    double bestX = 0, bestY = 0, bestD = -1;
+    for (int k = 0; k < 400; k++) {
+        const double x = x0 + (rand() / (RAND_MAX + 1.0)) * w, y = y0 + (rand() / (RAND_MAX + 1.0)) * h;
+        const double g = GroundAt(x, y);
+        if (g < 0.9 || !isFree(x, y, self, 0.6, g)) continue;
+        double dmin = 1e9;   // 살아 있는 다른 사람들에게서 가장 가까운 거리
+        for (size_t i = 0; i < players_.size(); i++) {
+            if (players_[i].id == self || players_[i].dead) continue;
+            const double dx = x - players_[i].x, dy = y - players_[i].y, d = sqrt(dx * dx + dy * dy);
+            if (d < dmin) dmin = d;
+        }
+        if (dmin >= 8.0) { *ox = x; *oy = y; return true; }   // 8 m 이상 떨어진 자리면 바로 쓴다
+        if (dmin > bestD) { bestD = dmin; bestX = x; bestY = y; }   // 아니면 가장 먼 자리
+    }
+    if (bestD < 0) return false;
+    *ox = bestX; *oy = bestY;
+    return true;
 }
 
 Player* PlayerWorld::Find(int id) {
@@ -464,6 +486,7 @@ bool PlayerWorld::Leave(int id) {
 bool PlayerWorld::SetInput(int id, int fwd, int side, int run, double yaw) {
     Player* p = Find(id);
     if (!p) return false;
+    if (p->dead) { p->fwd = p->side = p->run = 0; return true; }   // 쓰러져 있는 동안은 움직일 수 없다
     p->fwd = fwd > 0 ? 1 : (fwd < 0 ? -1 : 0);
     p->side = side > 0 ? 1 : (side < 0 ? -1 : 0);
     p->run = run ? 1 : 0;
@@ -475,6 +498,17 @@ void PlayerWorld::Step(double dt) {
     for (size_t k = 0; k < packs_.size(); k++) if (packs_[k].cd > 0) { packs_[k].cd -= dt; if (packs_[k].cd < 0) packs_[k].cd = 0; }
     for (size_t i = 0; i < players_.size(); i++) {
         Player& p = players_[i];
+        if (p.dead) {   // 누워 있다가 시간이 되면 일어난다
+            p.respawnLeft -= dt;
+            if (p.respawnLeft <= 0) {
+                double x = spawnX_, y = spawnY_;
+                p.x = -1e9;   // 자기 자신에게 막히지 않게 잠시 치워 둔다
+                if (!randomSpawn(p.id, &x, &y) && !findSpawn(&x, &y)) { x = spawnX_; y = spawnY_; }
+                p.x = x; p.y = y; p.z = GroundAt(x, y);
+                p.jumpH = 0; p.jumpV = 0; p.hp = kMaxHp; p.dead = false; p.respawnLeft = 0; p.sinceHit = 99;
+            }
+            continue;
+        }
         p.yaw = p.inYaw;
         if (p.attackCd > 0) p.attackCd -= dt;
         if (p.swing > 0) { p.swing -= dt; if (p.swing < 0) p.swing = 0; }
@@ -506,7 +540,7 @@ void PlayerWorld::Step(double dt) {
                 for (size_t k = 0; k < walls_.size(); k++)
                     if (WallActive(walls_[k], zb)) PushOutSeg(&x, &y, walls_[k], kBody);
                 for (size_t k = 0; k < players_.size(); k++)
-                    if (k != i && fabs(players_[k].z - players_[k].jumpH - zb) < 1.5) PushOut(&x, &y, players_[k].x, players_[k].y, kPlayerGap);
+                    if (k != i && !players_[k].dead && fabs(players_[k].z - players_[k].jumpH - zb) < 1.5) PushOut(&x, &y, players_[k].x, players_[k].y, kPlayerGap);
                 for (size_t k = 0; k < external_.size(); k++) PushOut(&x, &y, external_[k].x, external_[k].y, external_[k].r);
             }
             if (SurfaceAt(x, y, zb) >= kMinGround) {
@@ -678,6 +712,7 @@ String Players::StateJson(Engine& e, double time) {
         const Player& p = world_.At(i);
         snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":%d,\"hp\":%d,\"w\":%d,\"ak\":%d,\"jh\":%.2f", first ? "" : ",", p.id, p.name.c_str(), p.x, p.y, p.z, p.yaw, p.sayId, static_cast<int>(p.hp + 0.5), p.weapon, p.atkId, p.jumpH);
         out += buf;
+        if (p.dead) { snprintf(buf, sizeof(buf), ",\"d\":%d", static_cast<int>(p.respawnLeft * 10 + 0.5)); out += buf; }   // 쓰러져 있으면 다시 나타나기까지 남은 시간(0.1 초 단위)
         if (p.sayLeft > 0 && !p.say.empty()) { out += ",\"s\":\""; out += p.say; out += "\""; }
         out += "}";
         first = false;

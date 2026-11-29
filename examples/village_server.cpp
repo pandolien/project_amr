@@ -39,10 +39,13 @@ void PrintState(const PlayerWorld& w, double t) {
     for (int i = 0; i < w.Count(); i++) {
         const Player& p = w.At(i);
         printf("%s{\"id\":%d,\"n\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":%d,\"hp\":%d,\"w\":%d,\"ak\":%d,\"jh\":%.2f", i ? "," : "", p.id, p.name.c_str(), p.x, p.y, p.z, p.yaw, p.sayId, static_cast<int>(p.hp + 0.5), p.weapon, p.atkId, p.jumpH);
+        if (p.dead) printf(",\"d\":%d", static_cast<int>(p.respawnLeft * 10 + 0.5));   // 쓰러져 있다: 다시 나타나기까지 0.1 초 단위
         if (p.sayLeft > 0 && !p.say.empty()) printf(",\"s\":\"%s\"", p.say.c_str());
         printf("}");
     }
-    printf("]}\n");
+    printf("],\"k\":\"");   // 치료 상자: 1 이면 놓여 있고 0 이면 쓰여서 사라진 상태
+    for (int i = 0; i < w.PackCount(); i++) printf("%c", w.PackAt(i).cd > 0 ? '0' : '1');
+    printf("\"}\n");
     fflush(stdout);
 }
 

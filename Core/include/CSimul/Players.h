@@ -38,8 +38,10 @@ struct Player {
     int weaponShown;                // weaponModel 이 어느 무기인지 (-1 이면 없음)
     double swing;                   // 휘두르는 동작이 앞으로 남은 시간 (s). 0 이면 가만히
     double jumpH, jumpV;    // 점프: 땅에서 떠 있는 높이(m)와 위로 향하는 속도(m/s). 땅에 있으면 둘 다 0
+    bool dead;              // 쓰러져 있다 (kRespawnTime 뒤에 무작위 자리에서 체력을 채워 다시 나타난다)
+    double respawnLeft;     // 다시 나타나기까지 남은 시간 (s)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), atkId(0) {}
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), atkId(0) {}
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -67,6 +69,7 @@ struct Pack { double x, y, z; int kind; double cd; };
 class PlayerWorld {
 public:
     static const int kMaxHp = 100;        // 체력
+    static const double kRespawnTime() { return 3.0; }   // 쓰러진 뒤 다시 나타나기까지 (s)
     static const double kJumpSpeed() { return 5.0; }   // 뛰어오르는 속도 (m/s) -> 높이 0.9 m
     static const double kGravity() { return 14.0; }    // 중력 가속도 (m/s^2)
     static const int kWeapons = 3;        // 검, 창, 도끼
@@ -123,6 +126,7 @@ public:
 private:
     bool isFree(double x, double y, int self, double margin, double zb = -1e9) const;
     bool findSpawn(double* x, double* y) const;
+    bool randomSpawn(int self, double* x, double* y) const;   // 지도 안의 무작위 빈 자리 (다른 사람에게서 멀리)
     bool teleport(Player* p, double x, double y) const;           // 그 자리 근처 빈 곳으로 옮긴다
 
     Array<Player> players_;

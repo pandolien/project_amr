@@ -220,7 +220,14 @@ void testHp() {
     w.Find(2)->hp = 10;
     w.Step(0.7);
     check(w.Attack(1), "마지막 한 대");
-    check(near(w.Find(2)->hp, 100), "쓰러지면 가득 채워 다시 나타난다");
+    check(w.Find(2)->dead && near(w.Find(2)->hp, 0), "쓰러진다");
+    w.Find(1)->attackCd = 0;
+    check(!w.Attack(1), "쓰러진 사람은 때릴 수 없다");
+    w.SetInput(2, 1, 0, 0, 0);
+    w.Step(1.0);
+    check(w.Find(2)->dead && near(w.Find(2)->y, 1.0), "쓰러져 있는 동안은 움직이지 않는다");
+    w.Step(2.2);
+    check(!w.Find(2)->dead && near(w.Find(2)->hp, 100), "3 초 뒤 체력을 채워 다시 나타난다");
     // 무기: 창은 멀리(좁게), 도끼는 가깝게(세게)
     w.Find(2)->x = 0; w.Find(2)->y = 2.4; w.Find(2)->hp = 100;
     w.Step(2.0);
