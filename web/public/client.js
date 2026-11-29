@@ -573,7 +573,7 @@ function onState(s) {
       if (p.ak !== e.lastAk) { e.lastAk = p.ak; e.swingLen = e.swing = SWINGS[e.weaponId] || SWING; e.slashDir = -(e.slashDir || -1); }   // 검은 번갈아 가로로 벤다: 1타 오른쪽→왼쪽, 2타 왼쪽→오른쪽
       if (p.id === myId) { setSmoke(!!p.sm); setStunHud(!!p.st); aim = p.w === 3 && !e.dead && p.tx !== undefined ? [p.tx, p.ty, p.z - (p.jh || 0)] : null; }
       e.stunned = !!p.st;
-      if (p.id === myId) $('wpn').textContent = '무기: ' + WEAPON_NAMES[p.w] + '  (1 검 · 2 창 · 3 도끼' + (p.gr > 0 ? ' · 4 유탄 ' + p.gr + '발' : '') + (p.rg ? ' · 5 테이저' : '') + ')';
+      if (p.id === myId) $('wpn').textContent = IS_TOUCH ? '무기: ' + WEAPON_NAMES[p.w] + (p.gr > 0 ? '  · 유탄 ' + p.gr + '발' : '') : '무기: ' + WEAPON_NAMES[p.w] + '  (1 검 · 2 창 · 3 도끼' + (p.gr > 0 ? ' · 4 유탄 ' + p.gr + '발' : '') + (p.rg ? ' · 5 테이저' : '') + ')';
     }
     if (e.hpSprite && p.hp !== undefined) {
       drawHp(e, p.hp);
@@ -610,7 +610,7 @@ function onState(s) {
   const dp = doorPrompt(me);
   $('prompt').hidden = !dp;
   if (dp) $('prompt').textContent = dp;
-  $('hud').textContent = (me ? me.name : '') + ' · 접속 ' + s.p.filter((q) => !q.E).length + '명 | WASD 이동 · Shift 달리기 · 마우스 시점 · B 문 앞에서 들어가기/나가기 · Space 점프 · F/클릭 공격 · 1·2·3 무기 · 4 유탄 · 5 테이저(적을 잡으면) · N 낮/노을/밤 · Enter 채팅 · Esc 마우스 풀기';
+  $('hud').textContent = (me ? me.name : '') + ' · 접속 ' + s.p.filter((q) => !q.E).length + '명' + (IS_TOUCH ? '' : ' | WASD 이동 · Shift 달리기 · 마우스 시점 · B 문 앞에서 들어가기/나가기 · Space 점프 · F/클릭 공격 · 1·2·3 무기 · 4 유탄 · 5 테이저(적을 잡으면) · N 낮/노을/밤 · Enter 채팅 · Esc 마우스 풀기');
 }
 
 
@@ -694,6 +694,7 @@ function doorPrompt(me) {
 
 // ---- 입력 ----
 const keys = new Set();
+const IS_TOUCH = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || 'ontouchstart' in window;   // 핸드폰/태블릿
 let yaw = 0, pitch = 0, locked = false, sentKey = '';
 const chatbox = $('chatbox'), chatinput = $('chatinput');
 let typing = false;
@@ -728,8 +729,8 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 function attack() { if (ws && ws.readyState === 1 && myId) ws.send(JSON.stringify({ type: 'attack' })); }
 renderer.domElement.addEventListener('mousedown', (e) => { if (locked && e.button === 0) attack(); });
-document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === renderer.domElement; $('hint').hidden = locked || !myId; });
-renderer.domElement.addEventListener('click', () => { if (myId && !locked && renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); });
+document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === renderer.domElement; $('hint').hidden = locked || !myId || IS_TOUCH; });
+renderer.domElement.addEventListener('click', () => { if (myId && !IS_TOUCH && !locked && renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); });
 document.addEventListener('mousemove', (e) => {
   if (!locked) return;
   yaw -= e.movementX * 0.0025;
@@ -740,12 +741,80 @@ let dragging = false;
 renderer.domElement.addEventListener('pointerdown', () => { dragging = true; });
 window.addEventListener('pointerup', () => { dragging = false; });
 window.addEventListener('pointermove', (e) => {
-  if (!dragging || locked) return;
+  if (!dragging || locked || e.pointerType === 'touch') return;
   yaw -= e.movementX * 0.004;
   pitch = Math.max(-1.2, Math.min(1.2, pitch - e.movementY * 0.004));
 });
 
 let ws = null;
+// ---- 핸드폰/태블릿: 화면 조작 (왼쪽 조이스틱, 오른쪽 화면 끌어서 시점, 버튼) ----
+function startTouch() {
+  if (document.getElementById('touchui')) return;
+  const css = document.createElement('style');
+  css.textContent = `
+    html, body, canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    #touchui { position: fixed; inset: 0; z-index: 7; pointer-events: none; font-family: inherit; }
+    #touchui .tb { position: absolute; pointer-events: auto; touch-action: none; border-radius: 50%; background: rgba(30,40,60,.45); border: 2px solid rgba(255,255,255,.55); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; -webkit-user-select: none; user-select: none; }
+    #touchui .tb.on { background: rgba(91,124,255,.75); }
+    #stick { left: calc(22px + env(safe-area-inset-left)); bottom: calc(70px + env(safe-area-inset-bottom)); width: 132px; height: 132px; }
+    #stick i { position: absolute; width: 58px; height: 58px; border-radius: 50%; background: rgba(255,255,255,.7); left: 37px; top: 37px; pointer-events: none; }
+    #tAtk { right: calc(26px + env(safe-area-inset-right)); bottom: calc(60px + env(safe-area-inset-bottom)); width: 92px; height: 92px; font-size: 18px; background: rgba(200,50,50,.6); }
+    #tJump { right: calc(130px + env(safe-area-inset-right)); bottom: calc(40px + env(safe-area-inset-bottom)); width: 66px; height: 66px; font-size: 14px; }
+    #tEnter { right: calc(26px + env(safe-area-inset-right)); bottom: calc(170px + env(safe-area-inset-bottom)); width: 56px; height: 56px; font-size: 13px; border-radius: 14px; }
+    #tChat { right: calc(96px + env(safe-area-inset-right)); bottom: calc(170px + env(safe-area-inset-bottom)); width: 56px; height: 56px; font-size: 13px; border-radius: 14px; }
+    #tWeapons { position: absolute; right: calc(10px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top)); display: flex; gap: 6px; pointer-events: none; }
+    #tWeapons .tb { position: static; width: 52px; height: 40px; border-radius: 10px; font-size: 12px; }
+    #tWeapons .tb.sel { background: rgba(255,200,60,.8); color: #222; }
+    #hud { max-width: 46vw; } #hpbar { width: 150px; } #wpn { bottom: 44px; } #log { display: none; }
+  `;
+  document.head.appendChild(css);
+  const ui = document.createElement('div'); ui.id = 'touchui'; document.body.appendChild(ui);
+  const mk = (id, text, parent) => { const b = document.createElement('div'); b.className = 'tb'; b.id = id; b.textContent = text; (parent || ui).appendChild(b); return b; };
+  const send = (o) => { if (ws && ws.readyState === 1 && myId) ws.send(JSON.stringify(o)); };
+  // 조이스틱: 밀린 방향으로 걷고, 끝까지 밀면 달린다
+  const stick = mk('stick', '', ui), knob = document.createElement('i'); stick.appendChild(knob);
+  let stickId = null;
+  const setStick = (dx, dy) => {
+    const R = 52, m = Math.hypot(dx, dy), k = m > R ? R / m : 1;
+    knob.style.transform = 'translate(' + (dx * k) + 'px,' + (dy * k) + 'px)';
+    const nx = dx / R, ny = dy / R;
+    const f = (c, on) => { if (on) keys.add(c); else keys.delete(c); };
+    f('KeyW', ny < -0.35); f('KeyS', ny > 0.35); f('KeyA', nx < -0.35); f('KeyD', nx > 0.35);
+    f('ShiftLeft', m / R > 0.92);
+  };
+  const stickMove = (e) => { const r = stick.getBoundingClientRect(); setStick(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)); };
+  stick.addEventListener('pointerdown', (e) => { e.preventDefault(); stickId = e.pointerId; stick.setPointerCapture(e.pointerId); stickMove(e); });
+  stick.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) stickMove(e); });
+  const stickEnd = (e) => { if (e.pointerId !== stickId) return; stickId = null; setStick(0, 0); };
+  stick.addEventListener('pointerup', stickEnd); stick.addEventListener('pointercancel', stickEnd);
+  // 버튼
+  const press = (b, fn, repeatMs) => {
+    let timer = null;
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.classList.add('on'); fn(); if (repeatMs) timer = setInterval(fn, repeatMs); });
+    const up = () => { b.classList.remove('on'); if (timer) { clearInterval(timer); timer = null; } };
+    b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
+  };
+  press(mk('tAtk', '공격'), attack, 140);
+  press(mk('tJump', '점프'), () => send({ type: 'jump' }));
+  press(mk('tEnter', '들어가기'), () => send({ type: 'enter' }));
+  press(mk('tChat', '말하기'), () => { const t = window.prompt('말하기 (60자까지)'); if (t && t.trim()) send({ type: 'chat', text: t.trim().slice(0, 60) }); });
+  const wrow = document.createElement('div'); wrow.id = 'tWeapons'; ui.appendChild(wrow);
+  ['검', '창', '도끼', '유탄', '테이저'].forEach((n, i) => { const b = mk('tW' + i, n, wrow); b.style.pointerEvents = 'auto'; press(b, () => send({ type: 'weapon', w: i })); });
+  setInterval(() => { const m = players.get(myId); if (m) for (let i = 0; i < 5; i++) { const b = document.getElementById('tW' + i); if (b) b.classList.toggle('sel', m.weaponId === i); } }, 300);
+  // 시점: 조이스틱과 버튼이 아닌 화면을 끌면 돈다
+  let lookId = null, lx = 0, ly = 0;
+  renderer.domElement.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch' || lookId !== null) return; lookId = e.pointerId; lx = e.clientX; ly = e.clientY; });
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== lookId) return;
+    yaw -= (e.clientX - lx) * 0.006; pitch = Math.max(-1.2, Math.min(1.2, pitch - (e.clientY - ly) * 0.005));
+    lx = e.clientX; ly = e.clientY;
+  });
+  const lookEnd = (e) => { if (e.pointerId === lookId) lookId = null; };
+  window.addEventListener('pointerup', lookEnd); window.addEventListener('pointercancel', lookEnd);
+  // 전체 화면 (가능하면)
+  try { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen || function () {}).call(el); if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) { /* 지원 안 하면 그대로 */ }
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 function sendInput(force) {
   if (!ws || ws.readyState !== 1 || !myId) return;
   const fwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -771,7 +840,8 @@ async function join() {
     if (m.type === 'welcome') {
       myId = m.id;
       $('join').style.display = 'none';
-      $('hud').hidden = false; $('hpbar').hidden = false; $('wpn').hidden = false; $('hint').hidden = false; $('cross').hidden = true;
+      $('hud').hidden = false; $('hpbar').hidden = false; $('wpn').hidden = false; $('hint').hidden = IS_TOUCH; $('cross').hidden = true;
+      if (IS_TOUCH) startTouch();
     } else if (m.type === 'full') {
       $('msg').textContent = '지금은 가득 찼어요 (최대 ' + m.max + '명). 조금 뒤에 다시 와 주세요.';
     } else if (m.p) onState(m);
