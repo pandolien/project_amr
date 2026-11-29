@@ -665,6 +665,7 @@ public:
             updateSelectionLabel();
         });
         QObject::connect(viewer_, &ModelViewer::objectMoved, this, [this]() { updateSelectionLabel(); });
+        setupFollow();
         // 팔 링크를 끌어서(IK) 관절 값이 바뀌면 슬라이더와 토크 표시를 따라 갱신하고, 모터가 꺼져 있으면 시뮬레이션도 그 값에서 다시 시작한다
         QObject::connect(viewer_, &ModelViewer::jointValuesDragged, this, [this](const simul::urdf::JointValues& q) {
             panel_->ShowValues(q);
@@ -1011,6 +1012,42 @@ public:
 
     // 지점 파일을 읽어 순찰을 시작한다: 엔진의 move_to 로 정해 둔 지점들을 차례로 걷는다 (길 찾기 없음).
     // 모델은 먼저 열어 둔 상태여야 한다 (이름이 같은 모델만 움직인다).
+    void setupFollow() {
+        // 웹 접속 캐릭터를 클릭(지정)하면 시점이 그 캐릭터로 옮겨 가고, 움직이는 동안 계속 따라간다. 빈 곳을 클릭하면 멈춘다
+        followTimer_ = new QTimer(this);
+        followTimer_->setInterval(30);
+        QObject::connect(followTimer_, &QTimer::timeout, this, [this]() {
+            const simul::sim::Player* p = game_ ? game_->World().Find(followId_) : nullptr;
+            if (!p) { followId_ = 0; followTimer_->stop(); return; }
+            const dhVector cur = viewer_->CameraTarget();
+            const float k = 0.2f;
+            const dhVector want(static_cast<float>(p->x), static_cast<float>(p->y), static_cast<float>(p->z) + 1.0f);
+            viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), viewer_->CameraDistance(), viewer_->CameraYaw(), viewer_->CameraPitch());
+        });
+        auto designate = [this](int) {
+            QTimer::singleShot(0, this, [this]() {   // 선택이 화면/트리에 반영된 뒤 읽는다
+                if (!game_) return;
+                dhMat f;
+                if (!viewer_->HasSelection() || !viewer_->SelectedFrame(&f)) { followId_ = 0; followTimer_->stop(); return; }
+                // 선택한 것(몸 마디 모델)의 자리에서 가장 가까운 접속 캐릭터를 지정한 것으로 본다
+                const double sx = static_cast<double>(f.v[12]), sy = static_cast<double>(f.v[13]), sz = static_cast<double>(f.v[14]);
+                int best = 0;
+                double bestD = 2.5 * 2.5;
+                for (int i = 0; i < game_->World().Count(); i++) {
+                    const simul::sim::Player& pl = game_->World().At(i);
+                    const double dx = pl.x - sx, dy = pl.y - sy, dz = pl.z - sz, d = dx * dx + dy * dy + dz * dz * 0.25;
+                    if (d < bestD) { bestD = d; best = pl.id; }
+                }
+                if (!best) { followId_ = 0; followTimer_->stop(); return; }
+                followId_ = best;
+                if (viewer_->CameraDistance() > 30.0) viewer_->SetCamera(viewer_->CameraTarget(), 12.0, viewer_->CameraYaw(), viewer_->CameraPitch());   // 멀리서 보고 있었으면 가까이
+                followTimer_->start();
+            });
+        };
+        QObject::connect(viewer_, &ModelViewer::selectionPicked, this, [designate](int link, bool) { designate(link); });
+        QObject::connect(tree_, &StructurePanel::linkSelected, this, [designate](int link) { designate(link); });   // 구조 트리에서 고르는 것도 같다
+    }
+
     void startPatrol(const Options& o) {
         if (o.patrolFile.empty()) return;
         simul::Array<unsigned char> bytes;
@@ -1182,6 +1219,12 @@ public:
         spawner_.owner = this;
         spawner_.dir = simulqt::ToQ(dir);
         game_->SetSpawner(&spawner_);
+        {   // 웹과 같은 걷기/달리기 동작: 군인 마디 인형 (human_parts/human_anim.txt). 없으면 서 있는 모델로 대신한다
+            simul::Array<unsigned char> pb;
+            simul::String perr;
+            if (simul::ReadAllBytes(dir + "/villagers/human_parts/human_anim.txt", &pb, &perr) && !pb.empty())
+                if (!game_->LoadPuppet(simul::String(reinterpret_cast<const char*>(&pb[0]), pb.size()))) logError(QString::fromUtf8("human_anim.txt 를 읽을 수 없습니다"));
+        }
         game_->World().SetMaxPlayers(30);
         if (patrol_) {
             game_->SetNext(patrol_);
@@ -2076,6 +2119,8 @@ private:
     qint64 llmDownUntil_ = 0;
     QPushButton* fpBack_ = nullptr;          // "원래 시점으로" 버튼
     QTimer* fpTimer_ = nullptr;              // 주민 시점으로 보는 중
+    QTimer* followTimer_ = nullptr;          // 지정한 접속 캐릭터를 따라가는 중
+    int followId_ = 0;
     int fpModel_ = -1;
     bool fpYawInit_ = false;
     double fpYaw_ = 0.0;
@@ -2100,7 +2145,8 @@ private:
         MainWindow* owner = nullptr;
         QString dir;
         bool ownArm_ = false;
-        bool UsesOwnArm() const override { return ownArm_ || QFileInfo(dir + "/villagers/human_idle.glb").isFile(); }
+        bool UsesPuppet() const override { return QFileInfo(dir + "/villagers/human_parts/p0.glb").isFile(); }
+        bool UsesOwnArm() const override { return ownArm_ || UsesPuppet() || QFileInfo(dir + "/villagers/human_idle.glb").isFile(); }
         bool AddModel(int id, simul::String* modelName) override {
             const int n = 1 + ((id > 0 ? id - 1 : 0) % 4);   // (군인 모델이 없을 때) 접속 순서대로 주민 모델 4종을 돌려 쓴다
             const int before = owner->viewer_->ModelCount();

@@ -45,8 +45,11 @@ struct Player {
     double stun;            // 기절해 있는 시간 (s): 움직이거나 공격할 수 없다
     bool smoke;             // 연막 안에 서 있다 (화면이 흐려진다)
     double tx, ty;          // 마지막으로 쏜 총알이 닿은 자리 (화면이 총알 자국을 그린다)
+    Array<String> partModels;   // 마디 인형: 화면에 올린 몸 마디 모델들 (첫째가 몸통 = model)
+    double animT;               // 걷기/달리기 동작의 재생 시각 (s)
+    double lastX, lastY;        // 지난 틱의 위치 (속도로 동작을 고른다)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), atkId(0) {}
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0) {}
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -195,13 +198,29 @@ public:
     virtual ~PlayerSpawner() {}
     virtual bool AddModel(int id, String* modelName) = 0;          // id 에 맞는 주민 모델을 올리고 장면 이름을 돌려준다
     virtual void RemoveModel(const String& modelName) = 0;
+    virtual bool UsesPuppet() const { return false; }   // 몸을 마디 모델로 나눠 올릴 수 있으면 true (human_parts/p0.glb ...)
     virtual bool UsesOwnArm() const { return false; }   // 모델이 팔을 몸에 달고 있으면 true: 따로 오른팔 부품을 올리지 않는다
     virtual bool AddPart(const String& file, String* modelName) { (void)file; (void)modelName; return false; }   // 팔/무기 같은 부품 모델 (arm.glb, sword.glb, ...) 을 올린다
+};
+
+// 군인을 마디(몸통, 머리, 팔, 다리 …)로 나눈 인형. 마디마다 모델 하나, 동작(Idle/Walk/Run)은 프레임별 자세 표(human_anim.txt)로 재생한다.
+// 웹 화면과 같은 걷기/달리기 동작을 엔진 뷰어에서도 보이게 한다. tools/bake_human_parts.py 가 만든다.
+struct PuppetClip {
+    String name;
+    int frames;
+    double length;
+    Array<double> data;   // 프레임마다 마디당 7 개: 이동(x y z) + 회전(x y z w), GLB 좌표
+};
+struct Puppet {
+    int parts;
+    Array<PuppetClip> clips;
+    Puppet() : parts(0) {}
 };
 
 class Players : public Listener {
 public:
     Players();
+    bool LoadPuppet(const String& text);   // human_anim.txt 를 읽는다. 성공하면 접속자를 마디 인형으로 올린다
     PlayerWorld& World() { return world_; }
     void SetSpawner(PlayerSpawner* s) { spawner_ = s; }
     void SetNext(Listener* l) { next_ = l; }                       // 순찰 등 다른 Listener 도 같이 부른다
@@ -224,8 +243,13 @@ public:
 private:
     void attachFighter(Player* p);
     void poseFighter(Engine& e, Player* p);
+    void posePuppet(Engine& e, Player* p, double dt);
+    bool puppetPose(const PuppetClip& c, double t, int part, double* o) const;   // 시각 t 의 마디 자세 (프레임 사이는 이어 붙인다)
     PlayerWorld world_;
     PlayerSpawner* spawner_;
+    Puppet puppet_;
+    double hand_[3];      // 이번 틱 오른손 자리 (마디 인형일 때 무기를 쥘 곳)
+    bool haveHand_;
     Listener* next_;
     Array<String> npcs_;
     double time_;

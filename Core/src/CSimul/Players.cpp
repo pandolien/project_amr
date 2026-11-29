@@ -809,17 +809,118 @@ void PlayerWorld::Step(double dt) {
 
 // ---------------------------------------------------------------------------------------------
 
-Players::Players() : spawner_(NULL), next_(NULL), time_(0) {}
+Players::Players() : spawner_(NULL), next_(NULL), time_(0), haveHand_(false) { hand_[0] = hand_[1] = hand_[2] = 0; }
+
+bool Players::LoadPuppet(const String& text) {
+    Puppet pu;
+    size_t pos = 0;
+    PuppetClip* cur = NULL;
+    int need = 0;
+    while (pos < text.size()) {
+        size_t nl = text.find('\n', pos);
+        if (nl == String::npos) nl = text.size();
+        const String line = text.substr(pos, nl - pos);
+        pos = nl + 1;
+        if (line.empty() || line[0] == '#') continue;
+        if (strncmp(line.c_str(), "parts ", 6) == 0) { pu.parts = atoi(line.c_str() + 6); continue; }
+        if (strncmp(line.c_str(), "clip ", 5) == 0) {
+            char nm[32] = "";
+            PuppetClip c;
+            if (sscanf(line.c_str() + 5, "%31s %d %lf", nm, &c.frames, &c.length) != 3 || c.frames < 2) return false;
+            c.name = nm;
+            pu.clips.push_back(c);
+            cur = &pu.clips.back();
+            need = c.frames;
+            continue;
+        }
+        if (!cur || need <= 0 || pu.parts <= 0) return false;
+        const char* q = line.c_str();
+        for (int k = 0; k < pu.parts * 7; k++) {
+            char* end = NULL;
+            const double v = strtod(q, &end);
+            if (end == q) return false;
+            cur->data.push_back(v);
+            q = end;
+        }
+        need--;
+    }
+    if (pu.parts <= 0 || pu.clips.empty() || need != 0) return false;
+    puppet_ = pu;
+    return true;
+}
+
+bool Players::puppetPose(const PuppetClip& c, double t, int part, double* o) const {
+    double f = fmod(t / c.length, 1.0);
+    if (f < 0) f += 1.0;
+    f *= c.frames;
+    const int i0 = static_cast<int>(f) % c.frames, i1 = (i0 + 1) % c.frames;
+    const double u = f - floor(f);
+    const double* a = &c.data[(static_cast<size_t>(i0) * puppet_.parts + part) * 7];
+    const double* b = &c.data[(static_cast<size_t>(i1) * puppet_.parts + part) * 7];
+    for (int k = 0; k < 3; k++) o[k] = a[k] + (b[k] - a[k]) * u;
+    const double dot = a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6], sg = dot < 0 ? -1.0 : 1.0;
+    double n = 0;
+    for (int k = 0; k < 4; k++) { o[3 + k] = a[3 + k] + (b[3 + k] * sg - a[3 + k]) * u; n += o[3 + k] * o[3 + k]; }
+    n = sqrt(n);
+    for (int k = 0; k < 4; k++) o[3 + k] /= n;
+    return true;
+}
+
+void Players::posePuppet(Engine& e, Player* p, double dt) {
+    const double vx = dt > 1e-6 ? (p->x - p->lastX) / dt : 0, vy = dt > 1e-6 ? (p->y - p->lastY) / dt : 0;
+    p->lastX = p->x; p->lastY = p->y;
+    const double speed = sqrt(vx * vx + vy * vy), vf = vx * sin(p->yaw) + vy * -cos(p->yaw);
+    const char* want = (p->dead || speed < 0.4) ? "Idle" : (speed < 3.5 ? "Walk" : "Run");
+    const PuppetClip* clip = &puppet_.clips[0];
+    for (size_t i = 0; i < puppet_.clips.size(); i++) if (puppet_.clips[i].name == want) clip = &puppet_.clips[i];
+    p->animT += (vf < -0.2 && speed >= 0.4 ? -dt : dt);   // 뒤로 걸을 때는 거꾸로 재생
+    dhQuat base = dhQuat::FromAxisAngle(static_cast<float>(p->yaw), dhVector(0, 0, 1));
+    double lift = 0;
+    if (p->dead) { base = base * dhQuat::FromAxisAngle(1.5707963f, dhVector(1, 0, 0)); lift = 0.2; }   // 쓰러지면 눕는다
+    haveHand_ = false;
+    for (int k = 0; k < puppet_.parts; k++) {
+        const Handle h = e.Find(k == 0 ? p->model : p->partModels[static_cast<size_t>(k - 1)]);
+        if (h.slot < 0) continue;
+        double o[7];
+        puppetPose(*clip, p->animT, k, o);
+        // GLB 좌표(위 +Y, 앞 +Z) -> 엔진 좌표(위 +Z, 앞 -Y): (x, y, z) -> (x, -z, y)
+        const dhVector t = base.Rotate(dhVector(static_cast<float>(o[0]), static_cast<float>(-o[2]), static_cast<float>(o[1])));
+        const dhQuat q = base * dhQuat(static_cast<float>(o[3]), static_cast<float>(-o[5]), static_cast<float>(o[4]), static_cast<float>(o[6]));
+        const double px = p->x + t.x, py = p->y + t.y, pz = p->z + t.z + lift;
+        e.SetPose(h, dhPose(dhVector(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pz)), q));
+        if (k == 7) {   // 오른손 마디: 무기를 쥐는 자리 (손목 근처에서 손바닥 쪽으로 조금)
+            const dhVector grip = q.Rotate(dhVector(0.0f, 0.0f, -0.12f));
+            hand_[0] = px + grip.x; hand_[1] = py + grip.y; hand_[2] = pz + grip.z;
+            haveHand_ = true;
+        }
+    }
+}
 
 bool Players::Join(int id, const String& name) {
     if (!world_.Join(id, name)) return false;
     String model;
-    if (spawner_ && !spawner_->AddModel(id, &model)) {
+    Array<String> parts;
+    if (spawner_ && puppet_.parts > 0 && spawner_->UsesPuppet()) {   // 마디 인형: 몸을 마디 모델들로 올린다
+        bool ok = true;
+        for (int k = 0; k < puppet_.parts && ok; k++) {
+            char file[48];
+            snprintf(file, sizeof(file), "human_parts/p%d.glb", k);
+            String name;
+            if (!spawner_->AddPart(file, &name)) { ok = false; break; }
+            if (k == 0) model = name; else parts.push_back(name);
+        }
+        if (!ok) {
+            if (!model.empty()) spawner_->RemoveModel(model);
+            for (size_t k = 0; k < parts.size(); k++) spawner_->RemoveModel(parts[k]);
+            world_.Leave(id);
+            return false;
+        }
+    } else if (spawner_ && !spawner_->AddModel(id, &model)) {
         world_.Leave(id);
         return false;
     }
     Player* p = world_.Find(id);
-    if (p) { p->model = model; attachFighter(p); }
+    if (p) { p->model = model; p->partModels = parts; attachFighter(p); }
     return true;
 }
 
@@ -828,7 +929,9 @@ void Players::Leave(int id) {
     if (!p) return;
     const String model = p->model;
     const String arm = p->armModel, weapon = p->weaponModel;
+    const Array<String> parts = p->partModels;
     world_.Leave(id);
+    for (size_t k = 0; spawner_ && k < parts.size(); k++) spawner_->RemoveModel(parts[k]);
     if (spawner_ && !model.empty()) spawner_->RemoveModel(model);
     if (spawner_ && !arm.empty()) spawner_->RemoveModel(arm);
     if (spawner_ && !weapon.empty()) spawner_->RemoveModel(weapon);
@@ -894,11 +997,13 @@ void Players::poseFighter(Engine& e, Player* p) {
     const double hx = sx + fx * PlayerWorld::kArm() * sin(fp.phi), hy = sy + fy * PlayerWorld::kArm() * sin(fp.phi), hz = sz - PlayerWorld::kArm() * cos(fp.phi);
     const dhQuat yaw = dhQuat::FromAxisAngle(static_cast<float>(p->yaw), dhVector(0, 0, 1));
     const dhVector X(1, 0, 0);
+    double wx = hx, wy = hy, wz = hz;
+    if (haveHand_ && !p->partModels.empty()) { wx = hand_[0]; wy = hand_[1]; wz = hand_[2]; }   // 마디 인형: 오른손 자리에서
     const Handle ha = e.Find(p->armModel);
     if (ha.slot >= 0) e.SetPose(ha, dhPose(dhVector(static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sz)), yaw * dhQuat::FromAxisAngle(static_cast<float>(-fp.phi), X)));
     const Handle hw = e.Find(p->weaponModel);
     if (hw.slot >= 0)
-        e.SetPose(hw, dhPose(dhVector(static_cast<float>(hx + fx * fp.slide), static_cast<float>(hy + fy * fp.slide), static_cast<float>(hz)), yaw * dhQuat::FromAxisAngle(static_cast<float>(fp.rx), X)));
+        e.SetPose(hw, dhPose(dhVector(static_cast<float>(wx + fx * fp.slide), static_cast<float>(wy + fy * fp.slide), static_cast<float>(wz)), yaw * dhQuat::FromAxisAngle(static_cast<float>(fp.rx), X)));
 }
 
 void Players::OnTick(Engine& e, double time, double dt) {
@@ -916,6 +1021,11 @@ void Players::OnTick(Engine& e, double time, double dt) {
         if (p.model.empty()) continue;
         const Handle h = e.Find(p.model);
         if (h.slot < 0) continue;   // 모델이 아직 엔진에 등록되기 전
+        if (!p.partModels.empty()) {   // 마디 인형: 마디마다 동작 표대로
+            posePuppet(e, world_.Find(p.id), dt);
+            poseFighter(e, world_.Find(p.id));
+            continue;
+        }
         e.SetPose(h, dhPose(dhVector(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)),
                             dhQuat::FromAxisAngle(static_cast<float>(p.yaw), dhVector(0, 0, 1))));
         poseFighter(e, world_.Find(p.id));

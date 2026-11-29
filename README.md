@@ -725,7 +725,11 @@ cd web && npm install && node server.js --connect 127.0.0.1:9000     # http://lo
 
 ## 엔진(Qt) 화면의 접속자 모델
 
-엔진 뷰어는 뼈대 애니메이션을 그리지 못해서, 웹과 같은 군인의 서 있는 자세를 구운 `Data/Object/villagers/human_idle.glb` 를 접속자 모델로 올린다 (키 1.75 m, 앞이 +Z). 이 파일이 있으면 접속자는 모두 이 군인이고, 따로 오른팔 부품은 올리지 않는다. 다시 만들려면 `python3 tools/bake_human_pose.py Data/Object/villagers/human.glb Data/Object/villagers/human_idle.glb`.
+엔진 뷰어는 뼈대 애니메이션을 그리지 못해서, 웹과 같은 군인을 14 마디(몸통, 머리, 좌우 위팔/아래팔/손, 좌우 허벅지/종아리/발)로 나눈 **마디 인형**으로 올린다. 마디 모델은 `Data/Object/villagers/human_parts/p0.glb ~ p13.glb`, 걷기/달리기/서 있기 동작은 같은 폴더의 `human_anim.txt` (프레임별 마디 자세 표)를 엔진이 매 틱 재생한다. 속도로 동작을 고르고(서 있기/걷기/달리기), 뒤로 가면 거꾸로 재생하며, 쓰러지면 눕는다. 무기는 오른손 마디에 쥔다. 표나 마디 파일이 없으면 서 있는 자세를 구운 `human_idle.glb` 로 대신한다.
+
+다시 만들려면 `python3 tools/bake_human_parts.py Data/Object/villagers/human.glb Data/Object/villagers/human_parts` (서 있는 자세 파일은 `tools/bake_human_pose.py`).
+
+**캐릭터 지정**: 엔진 화면에서 접속 캐릭터를 클릭하거나 구조 트리에서 그 마디를 고르면, 시점이 그 캐릭터로 옮겨 가서(멀리서 보고 있었으면 12 m 거리로) 움직이는 동안 계속 따라간다. 빈 곳을 클릭해 선택을 풀면 멈춘다.
 
 ## 핸드폰으로 하기
 
