@@ -297,9 +297,8 @@ void testEnemies() {
     w2.Find(2)->x = 10; w2.Find(2)->y = 0;
     w2.SetInput(1, 0, 0, 0, 1.5707963);   // +x 쪽: 5 m 앞에 벽
     check(!w2.Attack(1) && w2.Find(2)->stun <= 0, "벽 뒤의 사람은 못 맞힌다");
-    // 유탄: 떨어진 자리에서 터진다. 종류는 무작위 (기절탄은 범위 안 모두 기절, 연막탄은 범위 안 사람의 smoke)
-    bool sawStun = false, sawSmoke = false;
-    for (int trial = 0; trial < 30 && !(sawStun && sawSmoke); trial++) {
+    // 유탄: 떨어진 자리에서 연막이 퍼진다 (범위 안 사람의 smoke, 기절은 없다)
+    {
         PlayerWorld w3;
         w3.SetMaxPlayers(4);
         w3.Join(1, "a"); w3.Join(2, "b");
@@ -311,14 +310,11 @@ void testEnemies() {
         w3.Step(0.2);
         check(w3.EffectJson().find("\"g\":[[") != String::npos, "날아가는 유탄이 상태에 실린다");
         w3.Step(1.0);
-        check(near(w3.Find(2)->hp, 100), "유탄은 피해를 주지 않는다");
-        if (w3.Find(2)->stun > 0) sawStun = true;
-        if (w3.Find(2)->smoke) sawSmoke = true;
-        check(w3.Find(2)->stun > 0 || w3.Find(2)->smoke, "터진 자리 가까이 있으면 기절하거나 연막 속에 든다");
-        if (w3.Find(2)->smoke) check(w3.Find(2)->stun <= 0, "연막 속에서는 기절하지 않는다");
-        if (w3.Find(2)->smoke) { w3.Step(10.0); check(!w3.Find(2)->smoke, "연막은 한참 뒤 걷힌다"); }
+        check(near(w3.Find(2)->hp, 100) && w3.Find(2)->stun <= 0, "유탄은 피해도 기절도 없다");
+        check(w3.Find(2)->smoke, "터진 자리 가까이 있으면 연막 속에 든다");
+        w3.Step(10.0);
+        check(!w3.Find(2)->smoke, "연막은 한참 뒤 걷힌다");
     }
-    check(sawStun && sawSmoke, "기절탄과 연막탄이 무작위로 나온다");
     PlayerWorld w4;   // 유탄은 두 발뿐: 다 쏘면 발사기는 사라진다
     w4.SetMaxPlayers(2);
     w4.Join(1, "a");

@@ -343,7 +343,7 @@ void PlayerWorld::launch(Player* a) {
     Shot sh;
     sh.x0 = a->x; sh.y0 = a->y; sh.z = a->z - a->jumpH; sh.t = 0; sh.T = 0.8; sh.owner = a->id;
     aimPoint(*a, &sh.x1, &sh.y1);
-    sh.kind = rand() % 2;   // 무작위: 0 기절탄, 1 연막탄
+    sh.kind = 1;   // 연막탄 (기절탄은 없앴다)
     shots_.push_back(sh);
 }
 
@@ -358,20 +358,6 @@ void PlayerWorld::stepEffects(double dt) {
         z.r = sh.kind == 0 ? kStunRadius() : kSmokeRadius();
         z.left = sh.kind == 0 ? 0.7 : 9.0;
         zones_.push_back(z);
-        if (sh.kind == 0) {   // 기절탄: 터지는 순간 범위 안(같은 층)의 모두가 3 초 기절한다 (쏜 사람은 빼고)
-            for (size_t k = 0; k < players_.size(); k++) {
-                Player& p = players_[k];
-                const double dx = p.x - z.x, dy = p.y - z.y;
-                if (p.id == sh.owner || p.dead || dx * dx + dy * dy > z.r * z.r || fabs((p.z - p.jumpH) - z.z) > 1.5) continue;
-                p.stun = 3.0; p.fwd = p.side = p.run = 0;
-            }
-            for (size_t k = 0; k < enemies_.size(); k++) {
-                Enemy& e = enemies_[k];
-                const double dx = e.x - z.x, dy = e.y - z.y;
-                if (e.dead || dx * dx + dy * dy > z.r * z.r || fabs(e.z - z.z) > 1.5) continue;
-                e.stun = 3.0;
-            }
-        }
     }
     for (size_t i = 0; i < zones_.size();) {
         zones_[i].left -= dt;

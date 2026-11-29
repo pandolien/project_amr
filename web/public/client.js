@@ -421,9 +421,8 @@ const shotMeshes = [];
 const arcMat = new THREE.LineBasicMaterial({ color: 0xffd34a, transparent: true, opacity: 0.9 });
 const arcLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 24 }, () => new THREE.Vector3())), arcMat);
 arcLine.frustumCulled = false; arcLine.visible = false; scene.add(arcLine);
-const ringIn = new THREE.Mesh(new THREE.RingGeometry(3.3, 3.5, 48), new THREE.MeshBasicMaterial({ color: 0xffd34a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
 const ringOut = new THREE.Mesh(new THREE.RingGeometry(4.4, 4.5, 48), new THREE.MeshBasicMaterial({ color: 0xbfc5cf, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
-[ringIn, ringOut].forEach((r) => { r.rotation.x = -Math.PI / 2; r.visible = false; scene.add(r); });
+[ringOut].forEach((r) => { r.rotation.x = -Math.PI / 2; r.visible = false; scene.add(r); });
 const SMOKE_SEEDS = Array.from({ length: 16 }, (_, i) => { const a = i * 2.399, r = Math.sqrt((i + 0.5) / 16); return [Math.cos(a) * r, Math.sin(a) * r, (i % 4) * 0.35]; });
 function arcPoint(h, u) {   // 유탄이 그리는 곡선 (손 높이에서 던져 올렸다가 땅에 떨어진다)
   return [h.x0 + (h.x1 - h.x0) * u, h.z + 1.3 - 1.3 * u + 3.2 * 4 * u * (1 - u), h.y0 + (h.y1 - h.y0) * u];
@@ -492,15 +491,15 @@ function updateFx(dt, me) {
       g.puffs[1].scale.setScalar(Math.max(0.1, g.r * k)); g.puffs[1].material.opacity = 0.9 * (1 - k);
     }
   });
-  // 겨눈 자리: 곡선과 폭발 범위 고리 (기절탄 안쪽 노랑, 연막탄 바깥 회색)
+  // 겨눈 자리: 곡선과 연막 범위 고리
   const show = !!aim && me;
-  arcLine.visible = ringIn.visible = ringOut.visible = show;
+  arcLine.visible = ringOut.visible = show;
   if (show) {
     const h = { x0: me.x, y0: me.y, x1: aim[0], y1: aim[1], z: aim[2] };
     const pos = arcLine.geometry.attributes.position;
     for (let i = 0; i < 24; i++) { const q = arcPoint(h, i / 23); pos.setXYZ(i, q[0], q[1], -q[2]); }
     pos.needsUpdate = true;
-    ringIn.position.set(aim[0], aim[2] + 0.06, -aim[1]); ringOut.position.copy(ringIn.position);
+    ringOut.position.set(aim[0], aim[2] + 0.06, -aim[1]);
   }
   // 기절한 사람 머리 위에서 도는 노란 고리
   players.forEach((e) => {

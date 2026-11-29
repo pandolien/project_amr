@@ -71,7 +71,7 @@ struct Wall { double x0, y0, x1, y1, half, zmin, zmax; };
 //   pack x y z kind     kind 0 작은 상자(+30, 10 초 뒤 다시), 1 큰 상자(+100, 25 초 뒤 다시)
 struct Pack { double x, y, z; int kind; double cd; };
 // 적 NPC: layout.txt 의 `enemy x y z` 자리에서 서성이다가, 가까이 온 사람을 쫓아와 때린다. 쓰러뜨리면 그 사람이 원거리 무기(소총)를 얻고, 한참 뒤 제자리에서 다시 나타난다.
-// 유탄: 쏘면 곡선을 그리며 날아가 떨어진 자리에서 터진다. 피해는 없고, 기절탄(범위 안 모두 잠깐 기절)이나 연막탄(범위 안은 시야가 흐려진다) 중 무작위.
+// 유탄: 쏘면 곡선을 그리며 날아가 떨어진 자리에서 터진다. 피해는 없고, 연막이 퍼져 범위 안은 시야가 흐려진다.
 struct Shot { double x0, y0, x1, y1, z, t, T; int kind; int owner; };
 struct Zone { double x, y, z, r; int kind; double left; };   // kind 0 기절(터지는 순간만 보임), 1 연막
 struct Enemy {
