@@ -31,7 +31,7 @@ struct Player {
     double sayLeft;         // 말풍선이 앞으로 보일 시간 (s)
     int sayId;              // 말할 때마다 하나씩 늘어난다 (받는 쪽이 새 말인지 알아보게)
     double hp;              // 체력 0..kMaxHp. 0 이 되면 시작 위치에서 가득 채워 다시 나타난다
-    double sinceHit;        // 마지막으로 맞은 뒤 지난 시간 (s). 오래 안 맞으면 천천히 회복
+    double sinceHit;        // 마지막으로 맞은 뒤 지난 시간 (s). 체력은 저절로 차지 않는다 (치료 상자로만 회복)
     double attackCd;        // 다음 공격까지 남은 시간 (s)
     int weapon;             // 0 검, 1 창, 2 도끼
     String armModel, weaponModel;   // 데스크톱 화면에 올린 팔/무기 모델 이름 (Players 가 채운다)
@@ -60,6 +60,9 @@ struct Room {
 struct Slab { double x0, y0, x1, y1, z; };
 struct Ramp { double x0, y0, x1, y1, z0, z1; bool alongX; };
 struct Wall { double x0, y0, x1, y1, half, zmin, zmax; };
+// 치료 상자 (오버워치처럼 바닥에 놓여 있다): 다친 사람이 다가가면 체력을 채우고, 한동안 사라졌다가 다시 나타난다. 저절로 회복되지는 않는다.
+//   pack x y z kind     kind 0 작은 상자(+30, 10 초 뒤 다시), 1 큰 상자(+100, 25 초 뒤 다시)
+struct Pack { double x, y, z; int kind; double cd; };
 
 class PlayerWorld {
 public:
@@ -84,6 +87,10 @@ public:
     bool ParseLayout(const String& text, String* error);           // layout.txt: 바닥판/경사/벽 (여러 층 건물)
     double SurfaceAt(double x, double y, double zBase) const;      // 발 높이 zBase 에서 걸어갈 수 있는 면의 높이 (없으면 -99). layout 이 없으면 GroundAt 과 같다
     bool CanStand(double x, double y, double zBase) const { return isFree(x, y, -1, 0.0, zBase); }   // 그 높이에서 그 자리에 설 수 있나 (지도 검사용)
+    int PackCount() const { return static_cast<int>(packs_.size()); }
+    const Pack& PackAt(int i) const { return packs_[static_cast<size_t>(i)]; }
+    static int PackHeal(int kind) { return kind == 1 ? 100 : 30; }          // 채워 주는 체력
+    static double PackRespawn(int kind) { return kind == 1 ? 25.0 : 10.0; } // 다시 나타나기까지 (s)
     int WallCount() const { return static_cast<int>(walls_.size()); }
     bool ParsePortals(const String& text, String* error);          // portals.txt: 방과 가구(막히는 가구는 장애물 원이 된다)
     bool Jump(int id);                                             // 스페이스: 땅에 있을 때만 뛰어오른다
@@ -124,6 +131,7 @@ private:
     Array<Slab> slabs_;
     Array<Ramp> ramps_;
     Array<Wall> walls_;
+    Array<Pack> packs_;
     Array<Room> rooms_;
     int gw_, gh_;
     double ox_, oy_, cell_;

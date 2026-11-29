@@ -431,11 +431,15 @@ const names = writeGlb(path.join(outDir, 'factory_map.glb'), nodes);
   for (let r = 0; r < h; r++) t += row + '\n';
   fs.writeFileSync(path.join(outDir, 'ground.txt'), t);
 }
-let lay = '# 여러 층 (엔진 좌표). tools/make_factory_map.js 가 만든다.\n# slab x0 y0 x1 y1 z / ramp x0 y0 x1 y1 z0 z1 x|y / wall x0 y0 x1 y1 두께 zmin zmax / hide 노드 x0 y0 x1 y1 zlim (그 안에서 발 높이가 zlim 보다 낮으면 숨긴다)\n';
+let lay = '# 여러 층 (엔진 좌표). tools/make_factory_map.js 가 만든다.\n# pack x y z 종류 (치료 상자) / slab x0 y0 x1 y1 z / ramp x0 y0 x1 y1 z0 z1 x|y / wall x0 y0 x1 y1 두께 zmin zmax / hide 노드 x0 y0 x1 y1 zlim (그 안에서 발 높이가 zlim 보다 낮으면 숨긴다)\n';
 lay += 'spawn 6 -18\n';
 layout.slabs.forEach((v) => { lay += 'slab ' + v.map(f2).join(' ') + '\n'; });
 layout.ramps.forEach((v) => { lay += 'ramp ' + v.slice(0, 6).map(f2).join(' ') + ' ' + v[6] + '\n'; });
 layout.walls.forEach((v) => { lay += 'wall ' + v.map(f2).join(' ') + '\n'; });
+// 치료 상자 (x y z 종류): 종류 0 작은 것(+30, 10초), 1 큰 것(+100, 25초). 모두 걸어서 닿는 자리다 (층마다 큰 것 하나씩)
+const PACKS = [[-30, -12, 1, 0], [-28, 23.2, 1, 0], [15, 16, 1, 0], [31, 7, 1, 0], [31, 19, 1, 1],
+  [22, -8, 1, 1], [20, -17, 4.2, 0], [20.8, -24, 4.2, 0], [22, -9, 4.2, 1], [21, -24.5, 7.4, 0], [36.2, -16, 7.4, 1]];
+PACKS.forEach((v) => { lay += 'pack ' + v.join(' ') + '\n'; });
 layout.hides.forEach((v) => { lay += 'hide ' + v[0] + ' ' + v.slice(1).map(f2).join(' ') + '\n'; });
 const vdir = path.join(outDir, 'villagers');
 fs.writeFileSync(path.join(vdir, 'layout.txt'), lay);

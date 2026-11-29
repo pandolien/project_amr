@@ -100,6 +100,7 @@ bool PlayerWorld::ParseLayout(const String& text, String* error) {
     slabs_.clear();
     ramps_.clear();
     walls_.clear();
+    packs_.clear();
     size_t pos = 0;
     String line;
     while (NextLine(text, &pos, &line)) {
@@ -117,6 +118,11 @@ bool PlayerWorld::ParseLayout(const String& text, String* error) {
         } else if (strncmp(line.c_str(), "spawn ", 6) == 0) {
             double x, y;
             if (sscanf(line.c_str() + 6, "%lf %lf", &x, &y) == 2) SetSpawn(x, y);
+        } else if (strncmp(line.c_str(), "pack ", 5) == 0) {
+            Pack k;
+            k.cd = 0;
+            if (sscanf(line.c_str() + 5, "%lf %lf %lf %d", &k.x, &k.y, &k.z, &k.kind) != 4) { if (error) *error = "layout: pack 줄이 이상합니다: " + line; return false; }
+            packs_.push_back(k);
         } else if (strncmp(line.c_str(), "wall ", 5) == 0) {
             Wall w;
             double thick;
@@ -466,13 +472,25 @@ bool PlayerWorld::SetInput(int id, int fwd, int side, int run, double yaw) {
 }
 
 void PlayerWorld::Step(double dt) {
+    for (size_t k = 0; k < packs_.size(); k++) if (packs_[k].cd > 0) { packs_[k].cd -= dt; if (packs_[k].cd < 0) packs_[k].cd = 0; }
     for (size_t i = 0; i < players_.size(); i++) {
         Player& p = players_[i];
         p.yaw = p.inYaw;
         if (p.attackCd > 0) p.attackCd -= dt;
         if (p.swing > 0) { p.swing -= dt; if (p.swing < 0) p.swing = 0; }
         p.sinceHit += dt;
-        if (p.sinceHit > 6 && p.hp < kMaxHp) { p.hp += 5 * dt; if (p.hp > kMaxHp) p.hp = kMaxHp; }   // 6 초 안 맞으면 초당 5 씩 회복
+        if (p.hp < kMaxHp) {   // 치료 상자: 다친 사람이 같은 층에서 가까이 오면 체력을 채워 주고 상자는 한동안 사라진다
+            for (size_t k = 0; k < packs_.size(); k++) {
+                Pack& pk = packs_[k];
+                if (pk.cd > 0) continue;
+                const double dx = p.x - pk.x, dy = p.y - pk.y;
+                if (dx * dx + dy * dy > 1.0 || fabs((p.z - p.jumpH) - pk.z) > 1.0) continue;
+                p.hp += PackHeal(pk.kind);
+                if (p.hp > kMaxHp) p.hp = kMaxHp;
+                pk.cd = PackRespawn(pk.kind);
+                break;
+            }
+        }
         if (p.sayLeft > 0) { p.sayLeft -= dt; if (p.sayLeft <= 0) { p.sayLeft = 0; p.say.clear(); } }
         if (p.fwd != 0 || p.side != 0) {
             const double fx = sin(p.yaw), fy = -cos(p.yaw), rx = -cos(p.yaw), ry = -sin(p.yaw);
@@ -676,7 +694,9 @@ String Players::StateJson(Engine& e, double time) {
         out += buf;
         first = false;
     }
-    out += "]}";
+    out += "],\"k\":\"";   // 치료 상자: 순서대로 1 이면 놓여 있고 0 이면 쓰여서 사라진 상태
+    for (int i = 0; i < world_.PackCount(); i++) out += world_.PackAt(i).cd > 0 ? "0" : "1";
+    out += "\"}";
     return out;
 }
 

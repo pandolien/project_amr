@@ -1,5 +1,5 @@
 # 여러 층 (엔진 좌표). tools/make_factory_map.js 가 만든다.
-# slab x0 y0 x1 y1 z / ramp x0 y0 x1 y1 z0 z1 x|y / wall x0 y0 x1 y1 두께 zmin zmax / hide 노드 x0 y0 x1 y1 zlim (그 안에서 발 높이가 zlim 보다 낮으면 숨긴다)
+# pack x y z 종류 (치료 상자) / slab x0 y0 x1 y1 z / ramp x0 y0 x1 y1 z0 z1 x|y / wall x0 y0 x1 y1 두께 zmin zmax / hide 노드 x0 y0 x1 y1 zlim (그 안에서 발 높이가 zlim 보다 낮으면 숨긴다)
 spawn 6 -18
 slab 18 -26.5 43 -11.457 4.2
 slab 18 -11.457 26.5 -9.557 4.2
@@ -212,6 +212,17 @@ wall 22 25 30 25 0.9 -5 99
 wall 34 25 42 25 0.9 -5 99
 wall 27.4 14.5 34.6 14.5 1.8 1 4.2
 wall 27 5.5 27 7.7 1.2 -5 99
+pack -30 -12 1 0
+pack -28 23.2 1 0
+pack 15 16 1 0
+pack 31 7 1 0
+pack 31 19 1 1
+pack 22 -8 1 1
+pack 20 -17 4.2 0
+pack 20.8 -24 4.2 0
+pack 22 -9 4.2 1
+pack 21 -24.5 7.4 0
+pack 36.2 -16 7.4 1
 hide F2 18 -26.5 43 -5 3.85
 hide F3 18 -26.5 43 -5 7.05
 hide Roof 18 -26.5 43 -5 10.25

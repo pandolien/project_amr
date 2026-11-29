@@ -35,12 +35,44 @@ const mapReady = load('/assets/factory_map.glb').then((g) => { mapRoot = g.scene
 // 여러 층 건물: layout.txt (서버와 같은 파일). 벽은 카메라가 벽 뒤로 넘어가지 않게, hide 는 내 층 위쪽을 숨기는 데 쓴다.
 const layoutWalls = [];   // { x0, y0, x1, y1, half, zmin, zmax }
 const layoutHides = [];   // { name, x0, y0, x1, y1, zlim }
+const layoutPacks = [];   // 치료 상자 { x, y, z, kind, group, ready }
+function buildPacks() {   // 바닥의 치료 상자: 하얀 상자에 초록 십자, 천천히 돌며 둥실거린다. 쓰이면 사라지고 바닥에 흐린 원만 남는다
+  const white = new THREE.MeshStandardMaterial({ color: 0xf2f4f2, roughness: 0.5, emissive: 0x335533, emissiveIntensity: 0.5 });
+  const green = new THREE.MeshStandardMaterial({ color: 0x35d06a, roughness: 0.4, emissive: 0x1d9a48, emissiveIntensity: 0.9 });
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x35d06a, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
+  for (const k of layoutPacks) {
+    const big = k.kind === 1, sz = big ? 0.7 : 0.45;
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(sz, sz, sz), white));
+    const bar = sz * 0.22, len = sz * 0.62, o = sz / 2 + 0.005;
+    for (const [w, h] of [[len, bar], [bar, len]]) for (const sgn of [1, -1]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.02), green); m.position.z = sgn * o; g.add(m);
+      const m2 = new THREE.Mesh(new THREE.BoxGeometry(0.02, h, w), green); m2.position.x = sgn * o; g.add(m2);
+    }
+    g.position.set(k.x, k.z + (big ? 0.85 : 0.65), -k.y);
+    scene.add(g);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(big ? 0.55 : 0.4, big ? 0.72 : 0.52, 32), ringMat);
+    ring.rotation.x = -Math.PI / 2; ring.position.set(k.x, k.z + 0.03, -k.y); scene.add(ring);
+    k.group = g; k.ring = ring; k.ready = true; k.baseY = g.position.y;
+  }
+}
+function updatePacks(t, zFoot) {
+  for (const k of layoutPacks) {
+    const near = k.z <= zFoot + 2.5;   // 내 층보다 위층에 있는 건 숨긴다 (바닥판 아래로 비쳐 보이지 않게)
+    k.group.visible = k.ready && near;
+    k.ring.visible = near;
+    k.group.rotation.y = t * 1.2;
+    k.group.position.y = k.baseY + Math.sin(t * 2 + k.x) * 0.06;
+  }
+}
 const layoutReady = fetch('/assets/layout.txt').then((r) => (r.ok ? r.text() : '')).then((txt) => {
   for (const line of txt.split('\n')) {
     const t = line.trim().split(/\s+/), n = (i) => parseFloat(t[i]);
     if (t[0] === 'wall') layoutWalls.push({ x0: n(1), y0: n(2), x1: n(3), y1: n(4), half: n(5) / 2, zmin: n(6), zmax: n(7) });
+    else if (t[0] === 'pack') layoutPacks.push({ x: n(1), y: n(2), z: n(3), kind: n(4) });
     else if (t[0] === 'hide') layoutHides.push({ name: t[1], x0: n(2), y0: n(3), x1: n(4), y1: n(5), zlim: n(6) });
   }
+  buildPacks();
 }).catch((e) => console.warn('층 정보를 못 읽었습니다', e));
 function applyFloors(x, y, zb) {   // 건물 안에서는 내 층보다 위(바닥판, 지붕)를 숨긴다. 반환: 지붕 있는 곳(실내)에 있는가
   let indoor = false;
@@ -108,7 +140,7 @@ function makeHuman(id) {
     anchor.scale.setScalar(1 / ws.x);   // 뼈대가 센티미터 단위라 줄어든 만큼 되돌린다
     anchor.position.set(0, 8, 0);
   }
-  return { root, inner, flip: T.flip, phi: 0, mixer, acts, cur: '', anchor, armBone };
+  return { handBone, root, inner, flip: T.flip, phi: 0, mixer, acts, cur: '', anchor, armBone };
 }
 const modelsReady = Promise.all([humanReady, ...[1, 2, 3, 4].map((n) => load('/assets/villager_' + n + '.glb').then((g) => { villagerTemplates[n - 1] = g.scene; }).catch(() => {}))]);
 
@@ -336,8 +368,20 @@ function makePlayer(p) {
   players.set(p.id, e);
   return e;
 }
+function healFlash(n) {   // 체력이 올랐을 때: 화면이 초록으로 번쩍이고 +체력이 뜬다
+  const f = $('flash');
+  f.style.background = 'radial-gradient(transparent 40%, rgba(40,200,100,.5))'; f.style.opacity = 1;
+  setTimeout(() => { f.style.opacity = 0; setTimeout(() => { f.style.background = ''; }, 200); }, 260);
+  const d = document.createElement('div');
+  d.textContent = '+' + n + ' 치료';
+  d.style.cssText = 'position:fixed;left:50%;bottom:32%;transform:translateX(-50%);color:#7dffa8;font:700 26px sans-serif;text-shadow:0 2px 6px #000;z-index:6;pointer-events:none;transition:all .9s;opacity:1';
+  document.body.appendChild(d);
+  requestAnimationFrame(() => { d.style.bottom = '38%'; d.style.opacity = 0; });
+  setTimeout(() => d.remove(), 1000);
+}
 function onState(s) {
   lastState = s;
+  if (typeof s.k === 'string') for (let i = 0; i < layoutPacks.length; i++) layoutPacks[i].ready = s.k[i] !== '0';   // 상자가 놓여 있는지
   const seen = new Set();
   for (const p of s.p) {
     seen.add(p.id);
@@ -356,6 +400,7 @@ function onState(s) {
       if (p.id === myId) {   // 내 체력: 화면 아래 바, 맞으면 붉게 번쩍
         $('hpfill').style.width = p.hp + '%'; $('hptext').textContent = 'HP ' + p.hp;
         if (e.lastHp !== undefined && p.hp < e.lastHp) { $('flash').style.opacity = 1; setTimeout(() => { $('flash').style.opacity = 0; }, 160); }
+        if (e.lastHp !== undefined && p.hp > e.lastHp) healFlash(p.hp - e.lastHp);   // 치료 상자를 먹었다
         e.lastHp = p.hp;
       }
     }
@@ -562,6 +607,52 @@ $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); })
 
 // ---- 그리기 ----
 const _q2 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _pq = new THREE.Quaternion(), _rw = new THREE.Quaternion(), _ax = new THREE.Vector3();
+function rotWorld(b, axis, a) {   // 뼈를 월드 축으로 돌린다 (부모 뼈의 좌표로 옮겨서)
+  b.parent.getWorldQuaternion(_pq);
+  _rw.setFromAxisAngle(axis, a);
+  _rw.premultiply(_pq.clone().invert()).multiply(_pq);
+  b.quaternion.premultiply(_rw);
+}
+// 창/도끼 동작의 핵심 자세 [시간 0..1, 오른팔 든 각도, 상체 비틀기(+는 왼쪽), 상체 숙이기(+는 앞)]
+const KEYS = {   // [시간 0..1, 오른팔 든 각도, 상체 비틀기(+는 왼쪽), 상체 숙이기(+는 앞), 손목(+는 끝이 앞으로 눕는 각도), 팔을 좌우로 휘두른 각도(+는 왼쪽)]
+  1: [[0, 0.45, 0, 0, 0, 0], [0.3, 0.1, -0.5, -0.06, 0.55, -0.1], [0.48, 1.5, 0.42, 0.28, 1.6, 0.05], [0.7, 1.45, 0.34, 0.2, 1.5, 0.05], [1, 0.45, 0, 0, 0, 0]],   // 창: 뒤로 당겼다가 몸을 실어 앞으로 곧게 찌른다
+  2: [[0, 0.45, 0, 0, 0, 0], [0.34, 2.7, -0.45, -0.3, 0, -0.55], [0.44, 2.8, -0.5, -0.34, 0, -0.6], [0.6, 1.2, 0.1, 0.4, 0.5, 0.15], [0.78, 0.2, 0.4, 0.36, 0.6, 0.7], [1, 0.45, 0, 0, 0, 0]],   // 도끼: 오른쪽 위로 크게 들고 몸을 젖혔다가 왼쪽 아래로 비스듬히 내려친다
+};
+function keyframe(keys, t) {
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) {
+      const a = keys[i - 1], b = keys[i], u = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))), k = u * u * (3 - 2 * u);
+      return [1, 2, 3, 4, 5].map((j) => a[j] + (b[j] - a[j]) * k);
+    }
+  }
+  return [keys[keys.length - 1][1], 0, 0, 0, 0];
+}
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3(), _q3 = new THREE.Quaternion();
+function aimBone(b, cur, des) {   // 뼈를 돌려 cur 방향이 des 방향을 향하게 한다 (월드 방향)
+  b.parent.getWorldQuaternion(_pq);
+  _q3.setFromUnitVectors(cur, des);
+  _q3.premultiply(_pq.clone().invert()).multiply(_pq);
+  b.quaternion.premultiply(_q3);
+}
+function leftHandTo(e, H, target, ry) {   // 왼손을 무기 자루의 target 자리로: 두 뼈 역운동학 (팔꿈치는 아래·몸 바깥쪽으로 꺾인다)
+  if (!H.lb) H.lb = ['LeftArm', 'LeftForeArm', 'LeftHand'].map((n) => e.model.getObjectByName('mixamorig' + n));
+  const [arm, fore, hand] = H.lb;
+  if (!arm || !fore || !hand) return;
+  e.model.updateMatrixWorld(true);
+  const S = arm.getWorldPosition(_v1.clone()), E = fore.getWorldPosition(_v2.clone()), Hd = hand.getWorldPosition(_v3.clone());
+  const l1 = S.distanceTo(E), l2 = E.distanceTo(Hd);
+  const d = _v4.copy(target).sub(S), dist = Math.min(d.length(), (l1 + l2) * 0.995);
+  if (dist < 0.05) return;
+  const dir = d.normalize(), T = S.clone().addScaledVector(dir, dist);
+  const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const pole = new THREE.Vector3(Math.cos(ry) * 0.6, -1, -Math.sin(ry) * 0.6);   // 아래쪽과 몸 왼쪽
+  pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+  const Ep = S.clone().addScaledVector(dir, a).addScaledVector(pole, h);
+  aimBone(arm, E.clone().sub(S).normalize(), Ep.clone().sub(S).normalize());
+  e.model.updateMatrixWorld(true);
+  const E2 = fore.getWorldPosition(new THREE.Vector3()), H2 = hand.getWorldPosition(new THREE.Vector3());
+  aimBone(fore, H2.sub(E2).normalize(), T.clone().sub(E2).normalize());
+}
 function bendBone(b, a, ry) {   // 뼈를 몸의 오른쪽 축으로 돌린다 (양수는 앞으로)
   b.parent.getWorldQuaternion(_pq);
   _ax.set(-Math.cos(ry), 0, Math.sin(ry));
@@ -592,13 +683,14 @@ function animateHuman(e, id, dt, inst, vx, vz, ry0) {   // 걷는/달리는 속�
   H.mixer.update(dt);
   if (e.swing > 0 && window.__swingFreeze === undefined) e.swing = Math.max(0, e.swing - dt);
   const tt = e.swing > 0 ? 1 - e.swing / SWING : 0, ry = id === myId ? yaw : e.yaw;
-  let yawOff = 0, ang = 0.45;   // 무기를 쥔 팔은 살짝 앞으로 든다
-  if (e.weaponId === 1) ang += 0.9 * Math.sin(Math.PI * tt);   // 창: 앞으로 찌른다
+  let yawOff = 0, ang = 0.45, twist = 0, lean = 0, wrist = 0;   // 무기를 쥔 팔은 살짝 앞으로 든다
+  if (tt > 0 && KEYS[e.weaponId]) { const k = keyframe(KEYS[e.weaponId], tt); ang = k[0]; twist = k[1]; lean = k[2]; wrist = k[3]; yawOff = k[4]; }   // 창, 도끼
   else if (tt > 0 && e.weaponId === 0) {   // 검: 팔을 앞으로 뻗은 채 가로로 벤다 (slashDir 1 이면 오른쪽→왼쪽, -1 이면 왼쪽→오른쪽)
     const env = Math.min(1, tt / 0.15, (1 - tt) / 0.2), sw = Math.max(0, Math.min(1, (tt - 0.15) / 0.6));
     ang += 0.9 * env;
     yawOff = (e.slashDir || 1) * (-1.1 + 2.2 * sw * sw * (3 - 2 * sw)) * env;
-  } else if (tt > 0) { if (tt < 0.4) ang += 2.2 * (tt / 0.4); else { const u = (tt - 0.4) / 0.6; ang += 2.2 * (1 - u) - 0.25 * Math.sin(Math.PI * u); } }   // 검/도끼: 머리 위로 들었다 내려친다
+    twist = yawOff * 0.4;   // 몸통도 같이 돈다
+  }
   if (e.swap > 0) {   // 무기 교체: 팔을 들어 올리고 새 무기가 손에서 커진다
     e.swap = Math.max(0, e.swap - dt);
     const u = 1 - e.swap / 0.4;
@@ -613,6 +705,11 @@ function animateHuman(e, id, dt, inst, vx, vz, ry0) {   // 걷는/달리는 속�
     const amt = [0.95, 0.45, -1.2, -0.6, 1.2];
     H.jb.forEach((b, i) => { if (b && b.parent) bendBone(b, amt[i] * jf, ry0); });
   }
+  if (twist || lean) {   // 상체(등뼈 두 마디)를 나눠서 비틀고 숙인다
+    _ax.set(-Math.cos(ry0), 0, Math.sin(ry0));
+    if (!H.sb) H.sb = ['Spine1', 'Spine2'].map((n) => e.model.getObjectByName('mixamorig' + n));
+    H.sb.forEach((b) => { if (b && b.parent) { rotWorld(b, _up, twist * 0.5); rotWorld(b, _ax, -lean * 0.5); } });
+  }
   if (H.armBone && H.armBone.parent) {
     H.armBone.parent.getWorldQuaternion(_pq);
     _ax.set(-Math.cos(ry), 0, Math.sin(ry));   // 몸의 오른쪽 축 (three)
@@ -620,6 +717,11 @@ function animateHuman(e, id, dt, inst, vx, vz, ry0) {   // 걷는/달리는 속�
     if (yawOff) _rw.premultiply(_q2.setFromAxisAngle(_up, yawOff));   // 위쪽 축으로 좌우로 휘두른다
     _rw.premultiply(_pq.clone().invert()).multiply(_pq);   // 몸 기준 회전을 팔 부모 뼈의 좌표로 옮긴다
     H.armBone.quaternion.premultiply(_rw);
+    if (wrist && H.handBone) { H.armBone.updateWorldMatrix(true, true); _ax.set(-Math.cos(ry0), 0, Math.sin(ry0)); rotWorld(H.handBone, _ax, -wrist); }   // 손목을 꺾어 창끝/도끼날을 앞으로 눕힌다
+    if (e.weaponMesh && e.weaponId > 0 && !(e.swap > 0)) {   // 창과 도끼는 두 손으로 쥔다: 왼손이 자루의 앞쪽(창) / 위쪽(도끼)을 잡는다
+      e.weaponMesh.updateWorldMatrix(true, false);
+      leftHandTo(e, H, e.weaponMesh.localToWorld(e.weaponId === 1 ? new THREE.Vector3(0, 0, 0.55) : new THREE.Vector3(0, 0.32, 0)), ry0);
+    }
   }
 }
 let camZ = null;   // 카메라가 보는 높이 (캐릭터 높이를 천천히 따라간다)
@@ -675,6 +777,7 @@ function frame() {
   const me = players.get(myId);
   if (me) {
     updateLampLights(me.x, -me.y);
+    updatePacks(performance.now() / 1000, me.z - (me.jh || 0));
     const indoor = applyFloors(me.x, me.y, me.z - (me.jh || 0));
     if (indoor) roomLight.position.set(me.x, me.z + 2.4, -me.y);   // 지붕 아래: 내 머리 위에서 비춘다
     else if (myZone < 0) roomLight.position.set(0, -100, 0);

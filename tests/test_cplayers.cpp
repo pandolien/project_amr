@@ -240,7 +240,35 @@ void testHp() {
     w.Find(2)->hp = 100; w.Find(2)->y = 1.0;
     w.Find(2)->hp = 50; w.Find(2)->sinceHit = 0;
     for (int i = 0; i < 100; i++) w.Step(0.1);   // 10 초
-    check(w.Find(2)->hp > 50 && w.Find(2)->hp < 100, "6 초 뒤부터 천천히 회복");
+    check(near(w.Find(2)->hp, 50), "체력은 저절로 차지 않는다");
+}
+
+void testPacks() {
+    PlayerWorld w;
+    String err;
+    check(w.ParseLayout("pack 5 0 1 0\npack 9 0 1 1\n", &err), "pack 줄을 읽는다");
+    check(w.PackCount() == 2, "상자 둘");
+    w.SetMaxPlayers(4);
+    w.Join(1, "a");
+    Player* a = w.Find(1);
+    a->x = 5; a->y = 0; a->hp = 100;
+    w.Step(0.1);
+    check(w.PackAt(0).cd == 0, "체력이 가득이면 상자를 쓰지 않는다");
+    a->hp = 40;
+    w.Step(0.1);
+    check(near(a->hp, 70) && w.PackAt(0).cd > 9, "작은 상자는 30 을 채우고 사라진다");
+    a->hp = 40;
+    w.Step(0.1);
+    check(near(a->hp, 40), "사라진 상자는 쓸 수 없다");
+    a->hp = 100;
+    for (int i = 0; i < 110; i++) w.Step(0.1);   // 11 초
+    check(w.PackAt(0).cd == 0, "10 초 뒤 다시 나타난다");
+    a->hp = 40; a->x = 9; a->y = 0;
+    w.Step(0.1);
+    check(near(a->hp, 100) && w.PackAt(1).cd > 24, "큰 상자는 가득 채운다");
+    a->hp = 10; a->x = 9; a->y = 0; a->z = 4.2;
+    w.Step(0.1);
+    check(near(a->hp, 10), "다른 층의 상자는 쓸 수 없다");
 }
 
 void testLayout() {
@@ -284,6 +312,7 @@ int main() {
     testHp();
     testJump();
     testLayout();
+    testPacks();
     if (g_fail == 0) printf("OK: test_cplayers\n");
     return g_fail == 0 ? 0 : 1;
 }
