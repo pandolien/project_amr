@@ -273,7 +273,7 @@ void testEnemies() {
         w.Step(0.7);
     }
     check(w.EnemyAt(0).dead, "적을 쓰러뜨린다");
-    check(a->hasRanged && w.SetWeapon(1, 3), "쓰러뜨리면 유탄 발사기를 얻는다");
+    check(a->hasRanged && a->grenades == 2 && w.SetWeapon(1, 3), "쓰러뜨리면 유탄 발사기(2발)를 얻는다");
     a->hp = 100;
     for (int i = 0; i < 260; i++) w.Step(0.1);   // 26 초
     check(!w.EnemyAt(0).dead && near(w.EnemyAt(0).hp, 60), "한참 뒤 적이 다시 나타난다");
@@ -304,7 +304,7 @@ void testEnemies() {
         w3.SetMaxPlayers(4);
         w3.Join(1, "a"); w3.Join(2, "b");
         w3.Find(1)->x = 0; w3.Find(1)->y = 0; w3.Find(2)->x = 0; w3.Find(2)->y = 13;
-        w3.Find(1)->hasRanged = true;
+        w3.Find(1)->hasRanged = true; w3.Find(1)->grenades = 2;
         w3.SetWeapon(1, 3);
         w3.SetInput(1, 0, 0, 0, 3.14159265);
         w3.Attack(1);
@@ -319,6 +319,16 @@ void testEnemies() {
         if (w3.Find(2)->smoke) { w3.Step(10.0); check(!w3.Find(2)->smoke, "연막은 한참 뒤 걷힌다"); }
     }
     check(sawStun && sawSmoke, "기절탄과 연막탄이 무작위로 나온다");
+    PlayerWorld w4;   // 유탄은 두 발뿐: 다 쏘면 발사기는 사라진다
+    w4.SetMaxPlayers(2);
+    w4.Join(1, "a");
+    w4.Find(1)->hasRanged = true; w4.Find(1)->grenades = 2;
+    w4.SetWeapon(1, 3);
+    w4.Attack(1);
+    check(w4.Find(1)->grenades == 1 && w4.Find(1)->weapon == 3, "유탄을 한 발 쓰면 한 발 남는다");
+    w4.Step(2.1);
+    w4.Attack(1);
+    check(w4.Find(1)->grenades == 0 && w4.Find(1)->weapon == 0 && !w4.SetWeapon(1, 3), "다 쏘면 유탄 발사기는 사라진다");
 }
 
 void testPacks() {

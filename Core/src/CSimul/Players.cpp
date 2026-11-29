@@ -288,7 +288,7 @@ bool PlayerWorld::Jump(int id) {
 
 bool PlayerWorld::SetWeapon(int id, int w) {
     Player* p = Find(id);
-    if (!p || w < 0 || w >= kWeapons || (w >= 3 && !p->hasRanged)) return false;
+    if (!p || w < 0 || w >= kWeapons || (w == 3 && p->grenades <= 0) || (w == 4 && !p->hasRanged)) return false;
     p->weapon = w;
     return true;
 }
@@ -311,7 +311,7 @@ void PlayerWorld::damageEnemy(Enemy* e, int damage, Player* killer) {
         e->hp = 0;
         e->dead = true;
         e->respawnLeft = kEnemyRespawn();
-        if (killer) killer->hasRanged = true;   // 적을 쓰러뜨린 사람에게 원거리 무기를 준다
+        if (killer) { killer->hasRanged = true; killer->grenades = kGrenades; }   // 적을 쓰러뜨린 사람에게 원거리 무기를 준다
     }
 }
 
@@ -431,7 +431,12 @@ bool PlayerWorld::Attack(int id) {
     a->attackCd = cooldown;
     a->atkId++;   // 헛스윙도 휘두른 것
     a->swing = kSwingTime();
-    if (a->weapon == 3) { launch(a); return false; }
+    if (a->weapon == 3) {
+        if (a->grenades <= 0) return false;
+        launch(a);
+        if (--a->grenades <= 0) a->weapon = 0;   // 다 쏘면 유탄 발사기는 사라지고 검으로 돌아간다
+        return false;
+    }
     if (a->weapon == 4) return taser(a);
     const double fx = sin(a->inYaw), fy = -cos(a->inYaw);
     const int zone = RoomAt(a->x, a->y);
@@ -516,7 +521,7 @@ String PlayerWorld::StateItems() const {
     char buf[400];
     for (size_t i = 0; i < players_.size(); i++) {
         const Player& p = players_[i];
-        snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":%d,\"hp\":%d,\"w\":%d,\"ak\":%d,\"jh\":%.2f,\"rg\":%d", i ? "," : "", p.id, p.name.c_str(), p.x, p.y, p.z, p.yaw, p.sayId, static_cast<int>(p.hp + 0.5), p.weapon, p.atkId, p.jumpH, p.hasRanged ? 1 : 0);
+        snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":%d,\"hp\":%d,\"w\":%d,\"ak\":%d,\"jh\":%.2f,\"rg\":%d,\"gr\":%d", i ? "," : "", p.id, p.name.c_str(), p.x, p.y, p.z, p.yaw, p.sayId, static_cast<int>(p.hp + 0.5), p.weapon, p.atkId, p.jumpH, p.hasRanged ? 1 : 0, p.grenades);
         out += buf;
         if (p.weapon >= 3) {   // 3: 유탄이 떨어질 자리(겨눈 자리), 4: 마지막 전기침이 닿은 자리
             double ax = p.tx, ay = p.ty;

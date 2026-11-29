@@ -574,7 +574,7 @@ function onState(s) {
       if (p.ak !== e.lastAk) { e.lastAk = p.ak; e.swingLen = e.swing = SWINGS[e.weaponId] || SWING; e.slashDir = -(e.slashDir || -1); }   // 검은 번갈아 가로로 벤다: 1타 오른쪽→왼쪽, 2타 왼쪽→오른쪽
       if (p.id === myId) { setSmoke(!!p.sm); setStunHud(!!p.st); aim = p.w === 3 && !e.dead && p.tx !== undefined ? [p.tx, p.ty, p.z - (p.jh || 0)] : null; }
       e.stunned = !!p.st;
-      if (p.id === myId) $('wpn').textContent = '무기: ' + WEAPON_NAMES[p.w] + '  (1 검 · 2 창 · 3 도끼' + (p.rg ? ' · 4 유탄 · 5 테이저' : '') + ')';
+      if (p.id === myId) $('wpn').textContent = '무기: ' + WEAPON_NAMES[p.w] + '  (1 검 · 2 창 · 3 도끼' + (p.gr > 0 ? ' · 4 유탄 ' + p.gr + '발' : '') + (p.rg ? ' · 5 테이저' : '') + ')';
     }
     if (e.hpSprite && p.hp !== undefined) {
       drawHp(e, p.hp);
@@ -1052,10 +1052,13 @@ function frame() {
       back = camBack(me.x, me.y, groundZ, -fx, fz, back);   // 엔진 y = -three z: 카메라는 몸 뒤(-fx, +fz 방향이 엔진 좌표의 뒤쪽)
       const head = new THREE.Vector3(me.x, camZ + 1.5, -me.y);
       const des = new THREE.Vector3(me.x - fx * back, camZ + 2.4 + pitch * -1.5 + (3.2 - back) * 0.45, -me.y - fz * back);   // 좁은 곳에서는 카메라가 가까워지는 만큼 높이 올라가 내려다본다
+      const hor = Math.hypot(des.x - head.x, des.z - head.z), maxRise = hor * 1.4 + 0.2;   // 벽에 바짝 붙어 카메라가 가까워져도 거의 수직으로 솟지 않게: 머리 위로 넘어가면 앞뒤가 뒤집혀 보인다
+      if (des.y - head.y > maxRise) des.y = head.y + maxRise;
       const cc = camClear(head, des);   // 물체에 막히면 그 앞까지만 물러난다 (막히면 바로 당기고, 트이면 천천히 풀어 준다)
       if (!camLen || cc.allowed < camLen) camLen = cc.allowed; else camLen += (cc.allowed - camLen) * (1 - Math.exp(-5 * dt));
       camLen = Math.min(camLen, cc.L);
       camera.position.copy(head).addScaledVector(cc.dir, camLen);
+      me.group.visible = camera.position.distanceTo(head) > 0.9;   // 카메라가 머리에 너무 붙으면 내 몸이 화면을 가리지 않게 숨긴다
       if (myZone >= 0) {   // 방 안에서는 카메라가 벽/천장을 뚫지 않게
         const r = rooms[myZone];
         camera.position.x = Math.max(r.cx - r.hw + 0.3, Math.min(r.cx + r.hw - 0.3, camera.position.x));
@@ -1072,4 +1075,4 @@ function frame() {
   renderer.render(scene, camera);
 }
 frame();
-window.__game = { project: (x, y, z) => new THREE.Vector3(x, y, z).project(camera).y, players, rooms, get zone() { return myZone; }, enter: () => ws.send(JSON.stringify({ type: 'enter' })), look: (y, p) => { yaw = y; pitch = p || 0; }, setTime: (i) => { timeIdx = i; applyTime(); }, lamps, get myId() { return myId; }, get state() { return lastState; } };   // 시험용
+window.__game = { project: (x, y, z) => new THREE.Vector3(x, y, z).project(camera).y, players, rooms, get zone() { return myZone; }, enter: () => ws.send(JSON.stringify({ type: 'enter' })), look: (y, p) => { yaw = y; pitch = p || 0; }, setTime: (i) => { timeIdx = i; applyTime(); }, lamps, get myId() { return myId; }, get state() { return lastState; }, get camera() { return camera; }, get yaw() { return yaw; } };   // 시험용

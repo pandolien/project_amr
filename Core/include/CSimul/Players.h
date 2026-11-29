@@ -41,11 +41,12 @@ struct Player {
     bool dead;              // 쓰러져 있다 (kRespawnTime 뒤에 무작위 자리에서 체력을 채워 다시 나타난다)
     double respawnLeft;     // 다시 나타나기까지 남은 시간 (s)
     bool hasRanged;         // 적을 쓰러뜨려 유탄 발사기(4 번)와 테이저건(5 번)을 얻었다
+    int grenades;           // 남은 유탄 수. 적을 쓰러뜨리면 kGrenades 발이 채워지고, 다 쏘면 유탄 발사기는 사라진다
     double stun;            // 기절해 있는 시간 (s): 움직이거나 공격할 수 없다
     bool smoke;             // 연막 안에 서 있다 (화면이 흐려진다)
     double tx, ty;          // 마지막으로 쏜 총알이 닿은 자리 (화면이 총알 자국을 그린다)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), stun(0), smoke(false), tx(0), ty(0), atkId(0) {}
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), atkId(0) {}
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -93,6 +94,7 @@ public:
     static const double kJumpSpeed() { return 5.0; }   // 뛰어오르는 속도 (m/s) -> 높이 0.9 m
     static const double kGravity() { return 14.0; }    // 중력 가속도 (m/s^2)
     static const int kWeapons = 5;        // 검, 창, 도끼, 유탄 발사기, 테이저건 (뒤의 둘은 적을 쓰러뜨려야 쓸 수 있다)
+    static const int kGrenades = 2;       // 적을 쓰러뜨릴 때마다 받는 유탄 수
     static double kGrenadeRange() { return 14.0; }
     static double kSmokeRadius() { return 4.5; }
     static double kStunRadius() { return 3.5; }
