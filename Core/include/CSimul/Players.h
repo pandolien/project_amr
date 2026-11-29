@@ -193,6 +193,7 @@ public:
     virtual ~PlayerSpawner() {}
     virtual bool AddModel(int id, String* modelName) = 0;          // id 에 맞는 주민 모델을 올리고 장면 이름을 돌려준다
     virtual void RemoveModel(const String& modelName) = 0;
+    virtual bool UsesOwnArm() const { return false; }   // 모델이 팔을 몸에 달고 있으면 true: 따로 오른팔 부품을 올리지 않는다
     virtual bool AddPart(const String& file, String* modelName) { (void)file; (void)modelName; return false; }   // 팔/무기 같은 부품 모델 (arm.glb, sword.glb, ...) 을 올린다
 };
 

@@ -2098,10 +2098,20 @@ private:
     struct WebSpawner : simul::sim::PlayerSpawner {
         MainWindow* owner = nullptr;
         QString dir;
+        bool ownArm_ = false;
+        bool UsesOwnArm() const override { return ownArm_ || QFileInfo(dir + "/villagers/human_idle.glb").isFile(); }
         bool AddModel(int id, simul::String* modelName) override {
-            const int n = 1 + ((id > 0 ? id - 1 : 0) % 4);   // 접속 순서대로 주민 모델 4종을 돌려 쓴다
+            const int n = 1 + ((id > 0 ? id - 1 : 0) % 4);   // (군인 모델이 없을 때) 접속 순서대로 주민 모델 4종을 돌려 쓴다
             const int before = owner->viewer_->ModelCount();
             CamSave cam(owner->viewer_);   // 모델을 올리면 화면이 전체 맞춤으로 바뀌므로 보던 시점을 되돌린다
+            // 웹과 같은 군인 (tools/bake_human_pose.py 로 서 있는 자세를 구운 모델). 있으면 그것을 쓴다
+            const QString soldier = dir + "/villagers/human_idle.glb";
+            if (QFileInfo(soldier).isFile()) {
+                if (!owner->openFile(soldier) || owner->viewer_->ModelCount() <= before) return false;
+                *modelName = owner->viewer_->ModelName(owner->viewer_->ModelCount() - 1).toUtf8().constData();
+                ownArm_ = true;
+                return true;
+            }
             // 접속자는 무기를 쥘 오른팔을 따로 올리므로, 몸에서 오른팔을 뺀 모델(_p)이 있으면 그것을 쓴다
             QString file = dir + QString("/villagers/villager_%1_p.glb").arg(n);
             if (!QFileInfo(file).isFile()) file = dir + QString("/villagers/villager_%1.glb").arg(n);

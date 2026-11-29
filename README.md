@@ -721,3 +721,7 @@ cd web && npm install && node server.js --connect 127.0.0.1:9000     # http://lo
   - 기절하면 움직이거나 공격/점프를 못 하고, 머리 위에 노란 고리가 돈다.
 - 쓰러지면 3 초 뒤 무작위 자리에서 체력을 채우고 부활한다. 눈에 보이는 크기보다 큰 충돌 원(트럭/승용차/경비실)은 줄여서 비어 보이는 틈이 막히지 않게 했다.
 - 시험용: 환경변수 `VILLAGE_GIVE_RANGED=1` 로 `village_server` 를 띄우면 적을 안 잡아도 처음부터 두 무기를 쓸 수 있다.
+
+## 엔진(Qt) 화면의 접속자 모델
+
+엔진 뷰어는 뼈대 애니메이션을 그리지 못해서, 웹과 같은 군인의 서 있는 자세를 구운 `Data/Object/villagers/human_idle.glb` 를 접속자 모델로 올린다 (키 1.75 m, 앞이 +Z). 이 파일이 있으면 접속자는 모두 이 군인이고, 따로 오른팔 부품은 올리지 않는다. 다시 만들려면 `python3 tools/bake_human_pose.py Data/Object/villagers/human.glb Data/Object/villagers/human_idle.glb`.

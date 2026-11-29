@@ -885,7 +885,7 @@ void Players::OnStart(Engine& e) {
 // 팔/무기 모델을 올리고 바꾸는 일은 엔진이 도는 중(OnTick)이 아니라 접속/명령을 받을 때만 한다.
 void Players::attachFighter(Player* p) {
     if (!spawner_ || !p) return;
-    if (p->armModel.empty()) spawner_->AddPart("arm.glb", &p->armModel);
+    if (p->armModel.empty() && !spawner_->UsesOwnArm()) spawner_->AddPart("arm.glb", &p->armModel);
     if (p->weaponShown != p->weapon) {
         if (!p->weaponModel.empty()) spawner_->RemoveModel(p->weaponModel);
         static const char* kFiles[PlayerWorld::kWeapons] = {"sword.glb", "spear.glb", "axe.glb", "spear.glb", "spear.glb"};
