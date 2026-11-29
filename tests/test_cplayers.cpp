@@ -258,7 +258,7 @@ void testEnemies() {
     w.Join(1, "a");
     Player* a = w.Find(1);
     a->x = 0; a->y = 0;
-    check(!w.SetWeapon(1, 3), "적을 잡기 전에는 소총을 쓸 수 없다");
+    check(!w.SetWeapon(1, 3), "적을 잡기 전에는 유탄 발사기를 쓸 수 없다");
     for (int i = 0; i < 40; i++) w.Step(0.1);   // 4 초: 6 m 앞의 적이 쫓아와 때린다
     check(a->hp < 100, "적이 쫓아와 때린다");
     check(w.EnemyAt(0).x < 3.0, "적이 가까이 왔다");
@@ -273,24 +273,50 @@ void testEnemies() {
         w.Step(0.7);
     }
     check(w.EnemyAt(0).dead, "적을 쓰러뜨린다");
-    check(a->hasRanged && w.SetWeapon(1, 3), "쓰러뜨리면 소총을 얻는다");
+    check(a->hasRanged && w.SetWeapon(1, 3), "쓰러뜨리면 유탄 발사기를 얻는다");
     a->hp = 100;
     for (int i = 0; i < 260; i++) w.Step(0.1);   // 26 초
     check(!w.EnemyAt(0).dead && near(w.EnemyAt(0).hp, 60), "한참 뒤 적이 다시 나타난다");
-    // 소총: 멀리 있는 다른 사람을 맞힌다 (벽에 막히면 못 맞힌다)
+    // 테이저건: 피해 없이 기절시킨다 (벽에 막히면 못 맞힌다)
     PlayerWorld w2;
     w2.ParseLayout("wall 5 -3 5 3 0.2 0 3\n", &err);
     w2.SetMaxPlayers(4);
     w2.Join(1, "a"); w2.Join(2, "b");
-    w2.Find(1)->x = 0; w2.Find(1)->y = 0; w2.Find(2)->x = 0; w2.Find(2)->y = 12;
+    w2.Find(1)->x = 0; w2.Find(1)->y = 0; w2.Find(2)->x = 0; w2.Find(2)->y = 8;
     w2.Find(1)->hasRanged = true;
-    w2.SetWeapon(1, 3);
+    w2.SetWeapon(1, 4);
     w2.SetInput(1, 0, 0, 0, 3.14159265);   // +y 쪽
-    check(w2.Attack(1) && near(w2.Find(2)->hp, 86), "소총은 12 m 앞의 사람을 맞힌다");
+    check(w2.Attack(1) && w2.Find(2)->stun > 2 && near(w2.Find(2)->hp, 100), "테이저건은 8 m 앞의 사람을 피해 없이 기절시킨다");
+    w2.SetInput(2, 1, 0, 0, 0);
+    w2.Step(0.5);
+    check(near(w2.Find(2)->y, 8), "기절하면 움직일 수 없다");
+    w2.Step(3.0);
+    check(w2.Find(2)->stun <= 0, "기절은 풀린다");
     w2.Step(1.0);
     w2.Find(2)->x = 10; w2.Find(2)->y = 0;
     w2.SetInput(1, 0, 0, 0, 1.5707963);   // +x 쪽: 5 m 앞에 벽
-    check(!w2.Attack(1) && near(w2.Find(2)->hp, 86), "벽 뒤의 사람은 못 맞힌다");
+    check(!w2.Attack(1) && w2.Find(2)->stun <= 0, "벽 뒤의 사람은 못 맞힌다");
+    // 유탄: 떨어진 자리에서 터진다. 종류는 무작위 (기절탄은 범위 안 모두 기절, 연막탄은 범위 안 사람의 smoke)
+    bool sawStun = false, sawSmoke = false;
+    for (int trial = 0; trial < 30 && !(sawStun && sawSmoke); trial++) {
+        PlayerWorld w3;
+        w3.SetMaxPlayers(4);
+        w3.Join(1, "a"); w3.Join(2, "b");
+        w3.Find(1)->x = 0; w3.Find(1)->y = 0; w3.Find(2)->x = 0; w3.Find(2)->y = 13;
+        w3.Find(1)->hasRanged = true;
+        w3.SetWeapon(1, 3);
+        w3.SetInput(1, 0, 0, 0, 3.14159265);
+        w3.Attack(1);
+        w3.Step(0.2);
+        check(w3.EffectJson().find("\"g\":[[") != String::npos, "날아가는 유탄이 상태에 실린다");
+        w3.Step(1.0);
+        check(near(w3.Find(2)->hp, 100), "유탄은 피해를 주지 않는다");
+        if (w3.Find(2)->stun > 0) sawStun = true;
+        if (w3.Find(2)->smoke) sawSmoke = true;
+        check(w3.Find(2)->stun > 0 || w3.Find(2)->smoke, "터진 자리 가까이 있으면 기절하거나 연막 속에 든다");
+        if (w3.Find(2)->smoke) { w3.Step(10.0); check(!w3.Find(2)->smoke, "연막은 한참 뒤 걷힌다"); }
+    }
+    check(sawStun && sawSmoke, "기절탄과 연막탄이 무작위로 나온다");
 }
 
 void testPacks() {

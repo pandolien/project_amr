@@ -254,7 +254,8 @@ void PlayerWorld::WeaponStats(int w, double* reach, double* cosCone, int* damage
     switch (w) {
         case 1: *reach = 2.8; *cosCone = 0.85; *damage = 8; *cooldown = 0.8; break;    // 창: 멀리, 좁게
         case 2: *reach = 1.5; *cosCone = 0.3; *damage = 16; *cooldown = 1.1; break;    // 도끼: 가깝고 넓게, 아프지만 느리다
-        case 3: *reach = 45.0; *cosCone = 0.0; *damage = 14; *cooldown = 0.45; break;  // 소총: 멀리 곧게
+        case 3: *reach = kGrenadeRange(); *cosCone = 0.0; *damage = 0; *cooldown = 2.0; break;   // 유탄 발사기
+        case 4: *reach = 12.0; *cosCone = 0.0; *damage = 0; *cooldown = 1.5; break;             // 테이저건: 피해 없이 기절
         default: *reach = 1.8; *cosCone = 0.5; *damage = 10; *cooldown = 0.6; break;   // 검
     }
 }
@@ -280,14 +281,14 @@ PlayerWorld::FighterPose PlayerWorld::PoseOf(int weapon, double swingLeft) {
 
 bool PlayerWorld::Jump(int id) {
     Player* p = Find(id);
-    if (!p || p->dead || p->jumpH > 0 || p->jumpV > 0) return false;   // 공중에서는 다시 못 뛴다
+    if (!p || p->dead || p->stun > 0 || p->jumpH > 0 || p->jumpV > 0) return false;   // 공중에서는 다시 못 뛴다
     p->jumpV = kJumpSpeed();
     return true;
 }
 
 bool PlayerWorld::SetWeapon(int id, int w) {
     Player* p = Find(id);
-    if (!p || w < 0 || w >= kWeapons || (w == 3 && !p->hasRanged)) return false;
+    if (!p || w < 0 || w >= kWeapons || (w >= 3 && !p->hasRanged)) return false;
     p->weapon = w;
     return true;
 }
@@ -328,13 +329,72 @@ bool PlayerWorld::rayFree(double x, double y, double zb) const {
     return true;
 }
 
-bool PlayerWorld::shoot(Player* a) {
+void PlayerWorld::aimPoint(const Player& a, double* x, double* y) const {
+    const double fx = sin(a.inYaw), fy = -cos(a.inYaw), zb = a.z - a.jumpH;
+    double s = kGrenadeRange();
+    for (double t = 0.4; t <= kGrenadeRange(); t += 0.3)
+        if (!rayFree(a.x + fx * t, a.y + fy * t, zb)) { s = t - 0.3; break; }   // 벽/나무에 막히면 그 앞에 떨어진다
+    if (s < 0.5) s = 0.5;
+    *x = a.x + fx * s;
+    *y = a.y + fy * s;
+}
+
+void PlayerWorld::launch(Player* a) {
+    Shot sh;
+    sh.x0 = a->x; sh.y0 = a->y; sh.z = a->z - a->jumpH; sh.t = 0; sh.T = 0.8; sh.owner = a->id;
+    aimPoint(*a, &sh.x1, &sh.y1);
+    sh.kind = rand() % 2;   // 무작위: 0 기절탄, 1 연막탄
+    shots_.push_back(sh);
+}
+
+void PlayerWorld::stepEffects(double dt) {
+    for (size_t i = 0; i < shots_.size();) {
+        shots_[i].t += dt;
+        if (shots_[i].t < shots_[i].T) { i++; continue; }
+        const Shot sh = shots_[i];
+        shots_.erase(shots_.begin() + static_cast<ptrdiff_t>(i));
+        Zone z;
+        z.x = sh.x1; z.y = sh.y1; z.z = sh.z; z.kind = sh.kind;
+        z.r = sh.kind == 0 ? kStunRadius() : kSmokeRadius();
+        z.left = sh.kind == 0 ? 0.7 : 9.0;
+        zones_.push_back(z);
+        if (sh.kind == 0) {   // 기절탄: 터지는 순간 범위 안(같은 층)의 모두가 3 초 기절한다 (쏜 사람은 빼고)
+            for (size_t k = 0; k < players_.size(); k++) {
+                Player& p = players_[k];
+                const double dx = p.x - z.x, dy = p.y - z.y;
+                if (p.id == sh.owner || p.dead || dx * dx + dy * dy > z.r * z.r || fabs((p.z - p.jumpH) - z.z) > 1.5) continue;
+                p.stun = 3.0; p.fwd = p.side = p.run = 0;
+            }
+            for (size_t k = 0; k < enemies_.size(); k++) {
+                Enemy& e = enemies_[k];
+                const double dx = e.x - z.x, dy = e.y - z.y;
+                if (e.dead || dx * dx + dy * dy > z.r * z.r || fabs(e.z - z.z) > 1.5) continue;
+                e.stun = 3.0;
+            }
+        }
+    }
+    for (size_t i = 0; i < zones_.size();) {
+        zones_[i].left -= dt;
+        if (zones_[i].left <= 0) zones_.erase(zones_.begin() + static_cast<ptrdiff_t>(i)); else i++;
+    }
+    for (size_t k = 0; k < players_.size(); k++) {   // 연막 안에 있으면 시야가 흐려진다
+        Player& p = players_[k];
+        p.smoke = false;
+        for (size_t i = 0; i < zones_.size() && !p.smoke; i++) {
+            if (zones_[i].kind != 1) continue;
+            const double dx = p.x - zones_[i].x, dy = p.y - zones_[i].y;
+            if (dx * dx + dy * dy <= zones_[i].r * zones_[i].r && fabs((p.z - p.jumpH) - zones_[i].z) <= 1.5) p.smoke = true;
+        }
+    }
+}
+
+bool PlayerWorld::taser(Player* a) {
     double reach, cosCone, cooldown;
     int damage;
-    WeaponStats(3, &reach, &cosCone, &damage, &cooldown);
+    WeaponStats(4, &reach, &cosCone, &damage, &cooldown);
     const double fx = sin(a->inYaw), fy = -cos(a->inYaw), zb = a->z - a->jumpH;
     double blockT = reach;
-    for (double s = 0.3; s <= reach; s += 0.3)   // 벽이나 나무에 막히는 곳까지
+    for (double s = 0.3; s <= reach; s += 0.3)
         if (!rayFree(a->x + fx * s, a->y + fy * s, zb)) { blockT = s; break; }
     double bestT = blockT + 1;
     Player* hitP = NULL;
@@ -357,21 +417,22 @@ bool PlayerWorld::shoot(Player* a) {
     const double endT = (hitP || hitE) ? bestT : blockT;
     a->tx = a->x + fx * endT;
     a->ty = a->y + fy * endT;
-    if (hitP) damagePlayer(hitP, damage);
-    else if (hitE) damageEnemy(hitE, damage, a);
+    if (hitP) { hitP->stun = 2.5; hitP->fwd = hitP->side = hitP->run = 0; }
+    else if (hitE) hitE->stun = 2.5;
     return hitP != NULL || hitE != NULL;
 }
 
 bool PlayerWorld::Attack(int id) {
     Player* a = Find(id);
-    if (!a || a->dead || a->attackCd > 0) return false;
+    if (!a || a->dead || a->stun > 0 || a->attackCd > 0) return false;
     double reach, cosCone, cooldown;
     int damage;
     WeaponStats(a->weapon, &reach, &cosCone, &damage, &cooldown);
     a->attackCd = cooldown;
     a->atkId++;   // 헛스윙도 휘두른 것
     a->swing = kSwingTime();
-    if (a->weapon == 3) return shoot(a);
+    if (a->weapon == 3) { launch(a); return false; }
+    if (a->weapon == 4) return taser(a);
     const double fx = sin(a->inYaw), fy = -cos(a->inYaw);
     const int zone = RoomAt(a->x, a->y);
     Player* best = NULL;
@@ -419,6 +480,7 @@ void PlayerWorld::stepEnemies(double dt) {
             continue;
         }
         if (e.atkCd > 0) e.atkCd -= dt;
+        if (e.stun > 0) { e.stun -= dt; continue; }   // 기절: 서 있기만 한다
         Player* target = NULL;
         double td = 14.0;   // 이 안의 가장 가까운 사람을 쫓는다 (같은 층만)
         for (size_t k = 0; k < players_.size(); k++) {
@@ -456,7 +518,13 @@ String PlayerWorld::StateItems() const {
         const Player& p = players_[i];
         snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":%d,\"hp\":%d,\"w\":%d,\"ak\":%d,\"jh\":%.2f,\"rg\":%d", i ? "," : "", p.id, p.name.c_str(), p.x, p.y, p.z, p.yaw, p.sayId, static_cast<int>(p.hp + 0.5), p.weapon, p.atkId, p.jumpH, p.hasRanged ? 1 : 0);
         out += buf;
-        if (p.weapon == 3) { snprintf(buf, sizeof(buf), ",\"tx\":%.2f,\"ty\":%.2f", p.tx, p.ty); out += buf; }   // 마지막 총알이 닿은 자리
+        if (p.weapon >= 3) {   // 3: 유탄이 떨어질 자리(겨눈 자리), 4: 마지막 전기침이 닿은 자리
+            double ax = p.tx, ay = p.ty;
+            if (p.weapon == 3) aimPoint(p, &ax, &ay);
+            snprintf(buf, sizeof(buf), ",\"tx\":%.2f,\"ty\":%.2f", ax, ay); out += buf;
+        }
+        if (p.smoke) out += ",\"sm\":1";
+        if (p.stun > 0) out += ",\"st\":1";
         if (p.dead) { snprintf(buf, sizeof(buf), ",\"d\":%d", static_cast<int>(p.respawnLeft * 10 + 0.5)); out += buf; }   // 쓰러져 있으면 다시 나타나기까지 남은 시간(0.1 초 단위)
         if (p.sayLeft > 0 && !p.say.empty()) { out += ",\"s\":\""; out += p.say; out += "\""; }
         out += "}";
@@ -467,8 +535,27 @@ String PlayerWorld::StateItems() const {
         snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"적\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":0,\"hp\":%d,\"w\":0,\"ak\":%d,\"jh\":0.00,\"E\":1", (out.empty() ? "" : ","), e.id, e.x, e.y, e.z, e.yaw, static_cast<int>(e.hp * 100.0 / kEnemyHp + 0.5), e.atkId);
         out += buf;
         if (e.dead) out += ",\"d\":10";
+        if (e.stun > 0) out += ",\"st\":1";
         out += "}";
     }
+    return out;
+}
+
+String PlayerWorld::EffectJson() const {
+    String out = "\"g\":[";
+    char buf[200];
+    for (size_t i = 0; i < shots_.size(); i++) {
+        const Shot& h = shots_[i];
+        snprintf(buf, sizeof(buf), "%s[%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d]", i ? "," : "", h.x0, h.y0, h.x1, h.y1, h.z, h.t, h.T, h.kind);
+        out += buf;
+    }
+    out += "],\"z\":[";
+    for (size_t i = 0; i < zones_.size(); i++) {
+        const Zone& z = zones_[i];
+        snprintf(buf, sizeof(buf), "%s[%.2f,%.2f,%.2f,%.2f,%d,%.2f]", i ? "," : "", z.x, z.y, z.z, z.r, z.kind, z.left);
+        out += buf;
+    }
+    out += "]";
     return out;
 }
 
@@ -658,6 +745,7 @@ bool PlayerWorld::SetInput(int id, int fwd, int side, int run, double yaw) {
 
 void PlayerWorld::Step(double dt) {
     stepEnemies(dt);
+    stepEffects(dt);
     for (size_t k = 0; k < packs_.size(); k++) if (packs_[k].cd > 0) { packs_[k].cd -= dt; if (packs_[k].cd < 0) packs_[k].cd = 0; }
     for (size_t i = 0; i < players_.size(); i++) {
         Player& p = players_[i];
@@ -689,6 +777,7 @@ void PlayerWorld::Step(double dt) {
             }
         }
         if (p.sayLeft > 0) { p.sayLeft -= dt; if (p.sayLeft <= 0) { p.sayLeft = 0; p.say.clear(); } }
+        if (p.stun > 0) { p.stun -= dt; p.fwd = p.side = p.run = 0; }
         if (p.fwd != 0 || p.side != 0) {
             const double fx = sin(p.yaw), fy = -cos(p.yaw), rx = -cos(p.yaw), ry = -sin(p.yaw);
             double vx = fx * p.fwd + rx * p.side, vy = fy * p.fwd + ry * p.side;
@@ -799,7 +888,7 @@ void Players::attachFighter(Player* p) {
     if (p->armModel.empty()) spawner_->AddPart("arm.glb", &p->armModel);
     if (p->weaponShown != p->weapon) {
         if (!p->weaponModel.empty()) spawner_->RemoveModel(p->weaponModel);
-        static const char* kFiles[PlayerWorld::kWeapons] = {"sword.glb", "spear.glb", "axe.glb", "spear.glb"};
+        static const char* kFiles[PlayerWorld::kWeapons] = {"sword.glb", "spear.glb", "axe.glb", "spear.glb", "spear.glb"};
         p->weaponModel.clear();
         spawner_->AddPart(kFiles[p->weapon], &p->weaponModel);
         p->weaponShown = p->weapon;
@@ -886,7 +975,9 @@ String Players::StateJson(Engine& e, double time) {
     }
     out += "],\"k\":\"";   // 치료 상자: 순서대로 1 이면 놓여 있고 0 이면 쓰여서 사라진 상태
     out += world_.PackBits();
-    out += "\"}";
+    out += "\",";
+    out += world_.EffectJson();
+    out += "}";
     return out;
 }
 

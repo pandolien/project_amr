@@ -40,10 +40,12 @@ struct Player {
     double jumpH, jumpV;    // 점프: 땅에서 떠 있는 높이(m)와 위로 향하는 속도(m/s). 땅에 있으면 둘 다 0
     bool dead;              // 쓰러져 있다 (kRespawnTime 뒤에 무작위 자리에서 체력을 채워 다시 나타난다)
     double respawnLeft;     // 다시 나타나기까지 남은 시간 (s)
-    bool hasRanged;         // 적을 쓰러뜨려 원거리 무기(소총, 4 번)를 얻었다
+    bool hasRanged;         // 적을 쓰러뜨려 유탄 발사기(4 번)와 테이저건(5 번)을 얻었다
+    double stun;            // 기절해 있는 시간 (s): 움직이거나 공격할 수 없다
+    bool smoke;             // 연막 안에 서 있다 (화면이 흐려진다)
     double tx, ty;          // 마지막으로 쏜 총알이 닿은 자리 (화면이 총알 자국을 그린다)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), tx(0), ty(0), atkId(0) {}
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), stun(0), smoke(false), tx(0), ty(0), atkId(0) {}
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -68,6 +70,9 @@ struct Wall { double x0, y0, x1, y1, half, zmin, zmax; };
 //   pack x y z kind     kind 0 작은 상자(+30, 10 초 뒤 다시), 1 큰 상자(+100, 25 초 뒤 다시)
 struct Pack { double x, y, z; int kind; double cd; };
 // 적 NPC: layout.txt 의 `enemy x y z` 자리에서 서성이다가, 가까이 온 사람을 쫓아와 때린다. 쓰러뜨리면 그 사람이 원거리 무기(소총)를 얻고, 한참 뒤 제자리에서 다시 나타난다.
+// 유탄: 쏘면 곡선을 그리며 날아가 떨어진 자리에서 터진다. 피해는 없고, 기절탄(범위 안 모두 잠깐 기절)이나 연막탄(범위 안은 시야가 흐려진다) 중 무작위.
+struct Shot { double x0, y0, x1, y1, z, t, T; int kind; int owner; };
+struct Zone { double x, y, z, r; int kind; double left; };   // kind 0 기절(터지는 순간만 보임), 1 연막
 struct Enemy {
     int id;                  // 화면/통신용 번호 (1000 + 순서)
     double x, y, z, yaw;     // 위치(발)와 몸 방향
@@ -76,6 +81,7 @@ struct Enemy {
     bool dead;
     double respawnLeft;      // 다시 나타나기까지 (s)
     double atkCd;            // 다음 공격까지 (s)
+    double stun;             // 기절해 있는 시간 (s)
     int atkId;               // 때릴 때마다 하나씩 늘어난다
     double wx, wy, wanderLeft;   // 서성이는 목표와 그 시간
 };
@@ -86,7 +92,10 @@ public:
     static const double kRespawnTime() { return 3.0; }   // 쓰러진 뒤 다시 나타나기까지 (s)
     static const double kJumpSpeed() { return 5.0; }   // 뛰어오르는 속도 (m/s) -> 높이 0.9 m
     static const double kGravity() { return 14.0; }    // 중력 가속도 (m/s^2)
-    static const int kWeapons = 4;        // 검, 창, 도끼, 소총(적을 쓰러뜨려야 쓸 수 있다)
+    static const int kWeapons = 5;        // 검, 창, 도끼, 유탄 발사기, 테이저건 (뒤의 둘은 적을 쓰러뜨려야 쓸 수 있다)
+    static double kGrenadeRange() { return 14.0; }
+    static double kSmokeRadius() { return 4.5; }
+    static double kStunRadius() { return 3.5; }
     static const int kEnemyHp = 60;
     static const double kEnemyRespawn() { return 20.0; }
     // 무기마다: 닿는 거리(m), 앞쪽 각도의 cos (작을수록 넓게 휘두른다), 피해, 다시 휘두르기까지(s)
@@ -109,6 +118,7 @@ public:
     int EnemyCount() const { return static_cast<int>(enemies_.size()); }
     const Enemy& EnemyAt(int i) const { return enemies_[static_cast<size_t>(i)]; }
     String StateItems() const;     // 접속자와 적의 JSON 항목들 ("{...},{...}")
+    String EffectJson() const;     // "g":[날아가는 유탄],"z":[터진 자리]
     String PackBits() const;       // 치료 상자: 순서대로 1(놓여 있음) / 0(쓰여서 사라짐)
     int PackCount() const { return static_cast<int>(packs_.size()); }
     const Pack& PackAt(int i) const { return packs_[static_cast<size_t>(i)]; }
@@ -146,7 +156,10 @@ public:
 private:
     bool isFree(double x, double y, int self, double margin, double zb = -1e9) const;
     bool rayFree(double x, double y, double zb) const;                 // 총알이 지나갈 수 있는 점인가 (벽, 나무, 가로등에 안 막히나)
-    bool shoot(Player* a);                                             // 소총: 앞으로 곧게 날아가 처음 닿는 사람/적을 맞힌다
+    bool taser(Player* a);                                             // 테이저건: 앞으로 곧게 날아가 처음 닿는 사람/적을 기절시킨다 (피해 없음)
+    void launch(Player* a);                                            // 유탄 발사기
+    void aimPoint(const Player& a, double* x, double* y) const;        // 유탄이 떨어질 자리
+    void stepEffects(double dt);
     void damagePlayer(Player* t, int damage);
     void damageEnemy(Enemy* e, int damage, Player* killer);
     void moveEnemy(Enemy* e, double dx, double dy) const;
@@ -163,6 +176,8 @@ private:
     Array<Wall> walls_;
     Array<Pack> packs_;
     Array<Enemy> enemies_;
+    Array<Shot> shots_;
+    Array<Zone> zones_;
     Array<Room> rooms_;
     int gw_, gh_;
     double ox_, oy_, cell_;

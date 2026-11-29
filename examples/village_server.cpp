@@ -35,7 +35,7 @@ bool ReadText(const char* path, String* out) {
 }
 
 void PrintState(const PlayerWorld& w, double t) {
-    printf("{\"t\":%.3f,\"p\":[%s],\"k\":\"%s\"}\n", t, w.StateItems().c_str(), w.PackBits().c_str());   // 접속자, 적, 치료 상자
+    printf("{\"t\":%.3f,\"p\":[%s],\"k\":\"%s\",%s}\n", t, w.StateItems().c_str(), w.PackBits().c_str(), w.EffectJson().c_str());   // 접속자, 적, 치료 상자
     fflush(stdout);
 }
 
@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
             PrintState(world, time);
         } else if (strcmp(cmd, "join") == 0) {
             char name[64] = "";
-            if (sscanf(line, "%*s %d %63s", &id, name) >= 1) world.Join(id, name);
+            if (sscanf(line, "%*s %d %63s", &id, name) >= 1 && world.Join(id, name) && getenv("VILLAGE_GIVE_RANGED")) world.Find(id)->hasRanged = true;   // 시험용: 적을 안 잡아도 원거리 무기를 준다
         } else if (strcmp(cmd, "leave") == 0) {
             if (sscanf(line, "%*s %d", &id) == 1) world.Leave(id);
         } else if (strcmp(cmd, "chat") == 0) {
