@@ -255,7 +255,7 @@ void PlayerWorld::WeaponStats(int w, double* reach, double* cosCone, int* damage
         case 1: *reach = 2.8; *cosCone = 0.85; *damage = 8; *cooldown = 0.8; break;    // 창: 멀리, 좁게
         case 2: *reach = 1.5; *cosCone = 0.3; *damage = 16; *cooldown = 1.1; break;    // 도끼: 가깝고 넓게, 아프지만 느리다
         case 3: *reach = kGrenadeRange(); *cosCone = 0.0; *damage = 0; *cooldown = 2.0; break;   // 유탄 발사기
-        case 4: *reach = 12.0; *cosCone = 0.0; *damage = 0; *cooldown = 1.5; break;             // 테이저건: 피해 없이 기절
+        case 4: *reach = 12.0; *cosCone = 0.0; *damage = 0; *cooldown = 8.0; break;             // 테이저건: 피해 없이 기절, 한 발 쏘면 8 초 뒤에야 다시 쏜다
         default: *reach = 1.8; *cosCone = 0.5; *damage = 10; *cooldown = 0.6; break;   // 검
     }
 }

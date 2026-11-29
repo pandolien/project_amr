@@ -287,12 +287,13 @@ void testEnemies() {
     w2.SetWeapon(1, 4);
     w2.SetInput(1, 0, 0, 0, 3.14159265);   // +y 쪽
     check(w2.Attack(1) && w2.Find(2)->stun > 2 && near(w2.Find(2)->hp, 100), "테이저건은 8 m 앞의 사람을 피해 없이 기절시킨다");
+    check(!w2.Attack(1), "테이저건은 한 발 쏘면 바로 다시 쏠 수 없다");
     w2.SetInput(2, 1, 0, 0, 0);
     w2.Step(0.5);
     check(near(w2.Find(2)->y, 8), "기절하면 움직일 수 없다");
     w2.Step(3.0);
     check(w2.Find(2)->stun <= 0, "기절은 풀린다");
-    w2.Step(1.0);
+    w2.Step(8.0);   // 다시 쏠 수 있을 때까지
     w2.Find(2)->x = 10; w2.Find(2)->y = 0;
     w2.SetInput(1, 0, 0, 0, 1.5707963);   // +x 쪽: 5 m 앞에 벽
     check(!w2.Attack(1) && w2.Find(2)->stun <= 0, "벽 뒤의 사람은 못 맞힌다");
