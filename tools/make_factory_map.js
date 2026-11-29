@@ -187,19 +187,19 @@ const FL0 = SCX0 + 0.5, FL1 = SCX1 - 0.5;   // 계단 경사의 x 범위
   // 경비실 (정문 옆)
   s.box(-13.5, SY0 + 1.0, 1.0, -10.5, SY0 + 3.4, 3.4, 0xd9d3c2); s.box(-13.7, SY0 + 0.8, 3.4, -10.3, SY0 + 3.6, 3.6, 0x555b66); s.box(-13.5, SY0 + 0.95, 1.6, -10.5, SY0 + 1.05, 2.6, 0x4f7fa8);
   [[-13.5, SY0 + 1.0, -10.5, SY0 + 1.0], [-13.5, SY0 + 3.4, -10.5, SY0 + 3.4], [-13.5, SY0 + 1.0, -13.5, SY0 + 3.4], [-10.5, SY0 + 1.0, -10.5, SY0 + 3.4]].forEach((q) => phys(q[0], q[1], q[2], q[3], 0.1, -5, 99));
-  obstacles.push([-12, SY0 + 2.2, 1.8]);
+  // 충돌 원은 눈에 보이는 크기에 맞춘다 (너무 크면 비어 보이는 틈이 막힌다). 경비실 벽은 phys 선분이 이미 막는다
   // 차량: 트럭 2줄(위/아래), 승용차
   const truck = (cx, cy, col) => {
     s.box(cx - 1.0, cy - 2.4, 1.35, cx + 1.0, cy + 1.2, 3.1, col); s.box(cx - 1.0, cy + 1.2, 1.35, cx + 1.0, cy + 2.4, 2.7, 0xe6e9ee); s.box(cx - 0.95, cy + 2.1, 2.0, cx + 0.95, cy + 2.4, 2.6, 0x4f7fa8);
     [[-1.05, -1.6], [1.05, -1.6], [-1.05, 1.6], [1.05, 1.6]].forEach((w) => s.box(cx + w[0] - 0.12, cy + w[1] - 0.45, 1.0, cx + w[0] + 0.12, cy + w[1] + 0.45, 1.9, 0x1d1f24));
-    phys(cx, cy - 1.4, cx, cy + 1.4, 2.0, -5, 99);
-    obstacles.push([cx, cy - 1.5, 1.4], [cx, cy, 1.4], [cx, cy + 1.5, 1.4]);
+    phys(cx, cy - 1.4, cx, cy + 1.4, 2.0, -5, 99);   // 폭 2.0 = 보이는 트럭 폭
+    obstacles.push([cx, cy - 1.5, 1.0], [cx, cy, 1.0], [cx, cy + 1.5, 1.0]);
   };
   const car = (cx, cy, col) => {
     s.box(cx - 0.9, cy - 2.1, 1.25, cx + 0.9, cy + 2.1, 2.0, col); s.box(cx - 0.8, cy - 1.0, 2.0, cx + 0.8, cy + 1.0, 2.7, 0x9fc6e3);
     [[-0.9, -1.3], [0.9, -1.3], [-0.9, 1.3], [0.9, 1.3]].forEach((w) => s.box(cx + w[0] - 0.1, cy + w[1] - 0.35, 1.0, cx + w[0] + 0.1, cy + w[1] + 0.35, 1.7, 0x1d1f24));
     phys(cx, cy - 0.9, cx, cy + 0.9, 1.8, -5, 99);
-    obstacles.push([cx, cy - 1.0, 1.2], [cx, cy + 1.0, 1.2]);
+    obstacles.push([cx, cy - 1.0, 0.9], [cx, cy + 1.0, 0.9]);
   };
   [-41.6, -34.4, -27.2, -20.0].forEach((x, i) => truck(x, -22.5, i % 2 ? 0x3f78b5 : 0xd9822b));
   [-41.6, -34.4, -27.2].forEach((x, i) => truck(x, -4.0 + 0 * i, i % 2 ? 0xd9822b : 0x3f78b5));
@@ -431,7 +431,7 @@ const names = writeGlb(path.join(outDir, 'factory_map.glb'), nodes);
   for (let r = 0; r < h; r++) t += row + '\n';
   fs.writeFileSync(path.join(outDir, 'ground.txt'), t);
 }
-let lay = '# 여러 층 (엔진 좌표). tools/make_factory_map.js 가 만든다.\n# pack x y z 종류 (치료 상자) / slab x0 y0 x1 y1 z / ramp x0 y0 x1 y1 z0 z1 x|y / wall x0 y0 x1 y1 두께 zmin zmax / hide 노드 x0 y0 x1 y1 zlim (그 안에서 발 높이가 zlim 보다 낮으면 숨긴다)\n';
+let lay = '# 여러 층 (엔진 좌표). tools/make_factory_map.js 가 만든다.\n# pack x y z 종류 (치료 상자) / enemy x y z (적) / slab x0 y0 x1 y1 z / ramp x0 y0 x1 y1 z0 z1 x|y / wall x0 y0 x1 y1 두께 zmin zmax / hide 노드 x0 y0 x1 y1 zlim (그 안에서 발 높이가 zlim 보다 낮으면 숨긴다)\n';
 lay += 'spawn 6 -18\n';
 layout.slabs.forEach((v) => { lay += 'slab ' + v.map(f2).join(' ') + '\n'; });
 layout.ramps.forEach((v) => { lay += 'ramp ' + v.slice(0, 6).map(f2).join(' ') + ' ' + v[6] + '\n'; });
@@ -440,6 +440,9 @@ layout.walls.forEach((v) => { lay += 'wall ' + v.map(f2).join(' ') + '\n'; });
 const PACKS = [[-30, -12, 1, 0], [-28, 23.2, 1, 0], [15, 16, 1, 0], [31, 7, 1, 0], [31, 19, 1, 1],
   [22, -8, 1, 1], [20, -17, 4.2, 0], [20.8, -24, 4.2, 0], [22, -9, 4.2, 1], [21, -24.5, 7.4, 0], [36.2, -16, 7.4, 1]];
 PACKS.forEach((v) => { lay += 'pack ' + v.join(' ') + '\n'; });
+// 적 NPC (x y z): 서성이다가 가까이 오면 쫓아와 때린다. 쓰러뜨리면 원거리 무기(소총)를 준다. 모두 걸어서 닿는 자리다
+const ENEMIES = [[-28, 6, 1], [-10, 20, 1], [31, 12, 1], [21, -16, 1], [30, -23, 4.2], [-34, -12, 1], [40, -23, 7.4], [-4, 10, 1]];
+ENEMIES.forEach((v) => { lay += 'enemy ' + v.join(' ') + '\n'; });
 layout.hides.forEach((v) => { lay += 'hide ' + v[0] + ' ' + v.slice(1).map(f2).join(' ') + '\n'; });
 const vdir = path.join(outDir, 'villagers');
 fs.writeFileSync(path.join(vdir, 'layout.txt'), lay);

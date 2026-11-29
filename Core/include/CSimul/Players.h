@@ -40,8 +40,10 @@ struct Player {
     double jumpH, jumpV;    // 점프: 땅에서 떠 있는 높이(m)와 위로 향하는 속도(m/s). 땅에 있으면 둘 다 0
     bool dead;              // 쓰러져 있다 (kRespawnTime 뒤에 무작위 자리에서 체력을 채워 다시 나타난다)
     double respawnLeft;     // 다시 나타나기까지 남은 시간 (s)
+    bool hasRanged;         // 적을 쓰러뜨려 원거리 무기(소총, 4 번)를 얻었다
+    double tx, ty;          // 마지막으로 쏜 총알이 닿은 자리 (화면이 총알 자국을 그린다)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), atkId(0) {}
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), attackCd(0), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), tx(0), ty(0), atkId(0) {}
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -65,6 +67,18 @@ struct Wall { double x0, y0, x1, y1, half, zmin, zmax; };
 // 치료 상자 (오버워치처럼 바닥에 놓여 있다): 다친 사람이 다가가면 체력을 채우고, 한동안 사라졌다가 다시 나타난다. 저절로 회복되지는 않는다.
 //   pack x y z kind     kind 0 작은 상자(+30, 10 초 뒤 다시), 1 큰 상자(+100, 25 초 뒤 다시)
 struct Pack { double x, y, z; int kind; double cd; };
+// 적 NPC: layout.txt 의 `enemy x y z` 자리에서 서성이다가, 가까이 온 사람을 쫓아와 때린다. 쓰러뜨리면 그 사람이 원거리 무기(소총)를 얻고, 한참 뒤 제자리에서 다시 나타난다.
+struct Enemy {
+    int id;                  // 화면/통신용 번호 (1000 + 순서)
+    double x, y, z, yaw;     // 위치(발)와 몸 방향
+    double hx, hy;           // 서성이는 중심 (처음 선 자리)
+    double hp;
+    bool dead;
+    double respawnLeft;      // 다시 나타나기까지 (s)
+    double atkCd;            // 다음 공격까지 (s)
+    int atkId;               // 때릴 때마다 하나씩 늘어난다
+    double wx, wy, wanderLeft;   // 서성이는 목표와 그 시간
+};
 
 class PlayerWorld {
 public:
@@ -72,7 +86,9 @@ public:
     static const double kRespawnTime() { return 3.0; }   // 쓰러진 뒤 다시 나타나기까지 (s)
     static const double kJumpSpeed() { return 5.0; }   // 뛰어오르는 속도 (m/s) -> 높이 0.9 m
     static const double kGravity() { return 14.0; }    // 중력 가속도 (m/s^2)
-    static const int kWeapons = 3;        // 검, 창, 도끼
+    static const int kWeapons = 4;        // 검, 창, 도끼, 소총(적을 쓰러뜨려야 쓸 수 있다)
+    static const int kEnemyHp = 60;
+    static const double kEnemyRespawn() { return 20.0; }
     // 무기마다: 닿는 거리(m), 앞쪽 각도의 cos (작을수록 넓게 휘두른다), 피해, 다시 휘두르기까지(s)
     static void WeaponStats(int w, double* reach, double* cosCone, int* damage, double* cooldown);
     // 휘두르는 동안 팔과 무기의 자세 (웹 화면 client.js 와 같은 식). phi: 팔이 아래(0)에서 앞(1.57)·위(3.14)로 든 각도, rx: 무기가 앞으로 기운 각도, slide: 창이 앞으로 미끄러진 거리
@@ -90,6 +106,10 @@ public:
     bool ParseLayout(const String& text, String* error);           // layout.txt: 바닥판/경사/벽 (여러 층 건물)
     double SurfaceAt(double x, double y, double zBase) const;      // 발 높이 zBase 에서 걸어갈 수 있는 면의 높이 (없으면 -99). layout 이 없으면 GroundAt 과 같다
     bool CanStand(double x, double y, double zBase) const { return isFree(x, y, -1, 0.0, zBase); }   // 그 높이에서 그 자리에 설 수 있나 (지도 검사용)
+    int EnemyCount() const { return static_cast<int>(enemies_.size()); }
+    const Enemy& EnemyAt(int i) const { return enemies_[static_cast<size_t>(i)]; }
+    String StateItems() const;     // 접속자와 적의 JSON 항목들 ("{...},{...}")
+    String PackBits() const;       // 치료 상자: 순서대로 1(놓여 있음) / 0(쓰여서 사라짐)
     int PackCount() const { return static_cast<int>(packs_.size()); }
     const Pack& PackAt(int i) const { return packs_[static_cast<size_t>(i)]; }
     static int PackHeal(int kind) { return kind == 1 ? 100 : 30; }          // 채워 주는 체력
@@ -125,6 +145,12 @@ public:
 
 private:
     bool isFree(double x, double y, int self, double margin, double zb = -1e9) const;
+    bool rayFree(double x, double y, double zb) const;                 // 총알이 지나갈 수 있는 점인가 (벽, 나무, 가로등에 안 막히나)
+    bool shoot(Player* a);                                             // 소총: 앞으로 곧게 날아가 처음 닿는 사람/적을 맞힌다
+    void damagePlayer(Player* t, int damage);
+    void damageEnemy(Enemy* e, int damage, Player* killer);
+    void moveEnemy(Enemy* e, double dx, double dy) const;
+    void stepEnemies(double dt);
     bool findSpawn(double* x, double* y) const;
     bool randomSpawn(int self, double* x, double* y) const;   // 지도 안의 무작위 빈 자리 (다른 사람에게서 멀리)
     bool teleport(Player* p, double x, double y) const;           // 그 자리 근처 빈 곳으로 옮긴다
@@ -136,6 +162,7 @@ private:
     Array<Ramp> ramps_;
     Array<Wall> walls_;
     Array<Pack> packs_;
+    Array<Enemy> enemies_;
     Array<Room> rooms_;
     int gw_, gh_;
     double ox_, oy_, cell_;

@@ -101,6 +101,7 @@ bool PlayerWorld::ParseLayout(const String& text, String* error) {
     ramps_.clear();
     walls_.clear();
     packs_.clear();
+    enemies_.clear();
     size_t pos = 0;
     String line;
     while (NextLine(text, &pos, &line)) {
@@ -123,6 +124,14 @@ bool PlayerWorld::ParseLayout(const String& text, String* error) {
             k.cd = 0;
             if (sscanf(line.c_str() + 5, "%lf %lf %lf %d", &k.x, &k.y, &k.z, &k.kind) != 4) { if (error) *error = "layout: pack 줄이 이상합니다: " + line; return false; }
             packs_.push_back(k);
+        } else if (strncmp(line.c_str(), "enemy ", 6) == 0) {
+            Enemy e;
+            memset(&e, 0, sizeof(e));
+            if (sscanf(line.c_str() + 6, "%lf %lf %lf", &e.x, &e.y, &e.z) != 3) { if (error) *error = "layout: enemy 줄이 이상합니다: " + line; return false; }
+            e.id = 1000 + static_cast<int>(enemies_.size());
+            e.hx = e.x; e.hy = e.y; e.hp = kEnemyHp;
+            e.wx = e.x; e.wy = e.y;
+            enemies_.push_back(e);
         } else if (strncmp(line.c_str(), "wall ", 5) == 0) {
             Wall w;
             double thick;
@@ -245,6 +254,7 @@ void PlayerWorld::WeaponStats(int w, double* reach, double* cosCone, int* damage
     switch (w) {
         case 1: *reach = 2.8; *cosCone = 0.85; *damage = 8; *cooldown = 0.8; break;    // 창: 멀리, 좁게
         case 2: *reach = 1.5; *cosCone = 0.3; *damage = 16; *cooldown = 1.1; break;    // 도끼: 가깝고 넓게, 아프지만 느리다
+        case 3: *reach = 45.0; *cosCone = 0.0; *damage = 14; *cooldown = 0.45; break;  // 소총: 멀리 곧게
         default: *reach = 1.8; *cosCone = 0.5; *damage = 10; *cooldown = 0.6; break;   // 검
     }
 }
@@ -277,9 +287,79 @@ bool PlayerWorld::Jump(int id) {
 
 bool PlayerWorld::SetWeapon(int id, int w) {
     Player* p = Find(id);
-    if (!p || w < 0 || w >= kWeapons) return false;
+    if (!p || w < 0 || w >= kWeapons || (w == 3 && !p->hasRanged)) return false;
     p->weapon = w;
     return true;
+}
+
+void PlayerWorld::damagePlayer(Player* t, int damage) {
+    t->hp -= damage;
+    t->sinceHit = 0;
+    if (t->hp <= 0) {   // 쓰러진다: 그 자리에 누워 있다가 3 초 뒤 무작위 자리에서 체력을 채워 다시 나타난다
+        t->hp = 0;
+        t->dead = true;
+        t->respawnLeft = kRespawnTime();
+        t->fwd = t->side = t->run = 0;
+        t->swing = 0;
+    }
+}
+
+void PlayerWorld::damageEnemy(Enemy* e, int damage, Player* killer) {
+    e->hp -= damage;
+    if (e->hp <= 0 && !e->dead) {
+        e->hp = 0;
+        e->dead = true;
+        e->respawnLeft = kEnemyRespawn();
+        if (killer) killer->hasRanged = true;   // 적을 쓰러뜨린 사람에게 원거리 무기를 준다
+    }
+}
+
+bool PlayerWorld::rayFree(double x, double y, double zb) const {
+    for (size_t i = 0; i < obs_.size(); i++) {
+        const double dx = x - obs_[i].x, dy = y - obs_[i].y;
+        if (dx * dx + dy * dy < obs_[i].r * obs_[i].r) return false;
+    }
+    for (size_t i = 0; i < walls_.size(); i++) {
+        if (!WallActive(walls_[i], zb)) continue;
+        double px = x, py = y;
+        PushOutSeg(&px, &py, walls_[i], 0.02);
+        if (px != x || py != y) return false;
+    }
+    return true;
+}
+
+bool PlayerWorld::shoot(Player* a) {
+    double reach, cosCone, cooldown;
+    int damage;
+    WeaponStats(3, &reach, &cosCone, &damage, &cooldown);
+    const double fx = sin(a->inYaw), fy = -cos(a->inYaw), zb = a->z - a->jumpH;
+    double blockT = reach;
+    for (double s = 0.3; s <= reach; s += 0.3)   // 벽이나 나무에 막히는 곳까지
+        if (!rayFree(a->x + fx * s, a->y + fy * s, zb)) { blockT = s; break; }
+    double bestT = blockT + 1;
+    Player* hitP = NULL;
+    Enemy* hitE = NULL;
+    const int zone = RoomAt(a->x, a->y);
+    for (size_t i = 0; i < players_.size(); i++) {
+        Player& t = players_[i];
+        if (t.id == a->id || t.dead || RoomAt(t.x, t.y) != zone || fabs((t.z - t.jumpH) - zb) > 1.5) continue;
+        const double rx = t.x - a->x, ry = t.y - a->y, along = rx * fx + ry * fy, perp = fabs(rx * fy - ry * fx);
+        if (along < 0.3 || along > blockT || perp > 0.5) continue;
+        if (along < bestT) { bestT = along; hitP = &t; hitE = NULL; }
+    }
+    for (size_t i = 0; i < enemies_.size(); i++) {
+        Enemy& t = enemies_[i];
+        if (t.dead || fabs(t.z - zb) > 1.5) continue;
+        const double rx = t.x - a->x, ry = t.y - a->y, along = rx * fx + ry * fy, perp = fabs(rx * fy - ry * fx);
+        if (along < 0.3 || along > blockT || perp > 0.5) continue;
+        if (along < bestT) { bestT = along; hitE = &t; hitP = NULL; }
+    }
+    const double endT = (hitP || hitE) ? bestT : blockT;
+    a->tx = a->x + fx * endT;
+    a->ty = a->y + fy * endT;
+    if (hitP) damagePlayer(hitP, damage);
+    else if (hitE) damageEnemy(hitE, damage, a);
+    return hitP != NULL || hitE != NULL;
 }
 
 bool PlayerWorld::Attack(int id) {
@@ -291,9 +371,11 @@ bool PlayerWorld::Attack(int id) {
     a->attackCd = cooldown;
     a->atkId++;   // 헛스윙도 휘두른 것
     a->swing = kSwingTime();
+    if (a->weapon == 3) return shoot(a);
     const double fx = sin(a->inYaw), fy = -cos(a->inYaw);
     const int zone = RoomAt(a->x, a->y);
     Player* best = NULL;
+    Enemy* bestE = NULL;
     double bestD = reach + 1;
     for (size_t i = 0; i < players_.size(); i++) {
         Player& t = players_[i];
@@ -303,17 +385,97 @@ bool PlayerWorld::Attack(int id) {
         if ((dx * fx + dy * fy) / d < cosCone) continue;
         if (d < bestD) { bestD = d; best = &t; }
     }
-    if (!best) return false;
-    best->hp -= damage;
-    best->sinceHit = 0;
-    if (best->hp <= 0) {   // 쓰러진다: 그 자리에 누워 있다가 3 초 뒤 무작위 자리에서 체력을 채워 다시 나타난다
-        best->hp = 0;
-        best->dead = true;
-        best->respawnLeft = kRespawnTime();
-        best->fwd = best->side = best->run = 0;
-        best->swing = 0;
+    for (size_t i = 0; i < enemies_.size(); i++) {
+        Enemy& t = enemies_[i];
+        if (t.dead || fabs(t.z - a->z) > 1.5) continue;
+        const double dx = t.x - a->x, dy = t.y - a->y, d = sqrt(dx * dx + dy * dy);
+        if (d > reach || d < 1e-6) continue;
+        if ((dx * fx + dy * fy) / d < cosCone) continue;
+        if (d < bestD) { bestD = d; bestE = &t; best = NULL; }
     }
+    if (bestE) { damageEnemy(bestE, damage, a); return true; }
+    if (!best) return false;
+    damagePlayer(best, damage);
     return true;
+}
+
+void PlayerWorld::moveEnemy(Enemy* e, double dx, double dy) const {
+    double x = e->x + dx, y = e->y + dy;
+    for (int it = 0; it < 2; it++) {
+        for (size_t k = 0; k < obs_.size(); k++) PushOut(&x, &y, obs_[k].x, obs_[k].y, obs_[k].r + kBody);
+        for (size_t k = 0; k < walls_.size(); k++)
+            if (WallActive(walls_[k], e->z)) PushOutSeg(&x, &y, walls_[k], kBody);
+    }
+    const double s = SurfaceAt(x, y, e->z);
+    if (s >= kMinGround) { e->x = x; e->y = y; e->z = s; }
+}
+
+void PlayerWorld::stepEnemies(double dt) {
+    for (size_t i = 0; i < enemies_.size(); i++) {
+        Enemy& e = enemies_[i];
+        if (e.dead) {   // 한참 뒤 제자리에서 다시 나타난다
+            e.respawnLeft -= dt;
+            if (e.respawnLeft <= 0) { e.dead = false; e.hp = kEnemyHp; e.x = e.hx; e.y = e.hy; e.atkCd = 1.0; }
+            continue;
+        }
+        if (e.atkCd > 0) e.atkCd -= dt;
+        Player* target = NULL;
+        double td = 14.0;   // 이 안의 가장 가까운 사람을 쫓는다 (같은 층만)
+        for (size_t k = 0; k < players_.size(); k++) {
+            Player& p = players_[k];
+            if (p.dead || fabs((p.z - p.jumpH) - e.z) > 1.5) continue;
+            const double dx = p.x - e.x, dy = p.y - e.y, d = sqrt(dx * dx + dy * dy);
+            if (d < td) { td = d; target = &p; }
+        }
+        if (target) {
+            const double dx = target->x - e.x, dy = target->y - e.y;
+            e.yaw = atan2(dx, -dy);
+            if (td > 1.2) moveEnemy(&e, dx / td * 3.0 * dt, dy / td * 3.0 * dt);   // 달리는 사람(5 m/s)보다 느리다
+            if (td <= 1.9 && e.atkCd <= 0) {
+                e.atkCd = 1.4;
+                e.atkId++;
+                damagePlayer(target, 10);
+            }
+        } else {   // 제자리 근처를 서성인다
+            e.wanderLeft -= dt;
+            if (e.wanderLeft <= 0) {
+                const double a = 2.0 * kPi * (rand() / (RAND_MAX + 1.0)), r = 4.0 * (rand() / (RAND_MAX + 1.0));
+                e.wx = e.hx + cos(a) * r; e.wy = e.hy + sin(a) * r;
+                e.wanderLeft = 2.0 + 3.0 * (rand() / (RAND_MAX + 1.0));
+            }
+            const double dx = e.wx - e.x, dy = e.wy - e.y, d = sqrt(dx * dx + dy * dy);
+            if (d > 0.3) { e.yaw = atan2(dx, -dy); moveEnemy(&e, dx / d * 1.2 * dt, dy / d * 1.2 * dt); }
+        }
+    }
+}
+
+String PlayerWorld::StateItems() const {
+    String out;
+    char buf[400];
+    for (size_t i = 0; i < players_.size(); i++) {
+        const Player& p = players_[i];
+        snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":%d,\"hp\":%d,\"w\":%d,\"ak\":%d,\"jh\":%.2f,\"rg\":%d", i ? "," : "", p.id, p.name.c_str(), p.x, p.y, p.z, p.yaw, p.sayId, static_cast<int>(p.hp + 0.5), p.weapon, p.atkId, p.jumpH, p.hasRanged ? 1 : 0);
+        out += buf;
+        if (p.weapon == 3) { snprintf(buf, sizeof(buf), ",\"tx\":%.2f,\"ty\":%.2f", p.tx, p.ty); out += buf; }   // 마지막 총알이 닿은 자리
+        if (p.dead) { snprintf(buf, sizeof(buf), ",\"d\":%d", static_cast<int>(p.respawnLeft * 10 + 0.5)); out += buf; }   // 쓰러져 있으면 다시 나타나기까지 남은 시간(0.1 초 단위)
+        if (p.sayLeft > 0 && !p.say.empty()) { out += ",\"s\":\""; out += p.say; out += "\""; }
+        out += "}";
+    }
+    for (size_t i = 0; i < enemies_.size(); i++) {   // 적: 접속자처럼 보내고 "E":1 로 구분한다. 쓰러진 뒤 4 초가 지나면 목록에서 뺀다
+        const Enemy& e = enemies_[i];
+        if (e.dead && e.respawnLeft < kEnemyRespawn() - 4.0) continue;
+        snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"적\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":0,\"hp\":%d,\"w\":0,\"ak\":%d,\"jh\":0.00,\"E\":1", (out.empty() ? "" : ","), e.id, e.x, e.y, e.z, e.yaw, static_cast<int>(e.hp * 100.0 / kEnemyHp + 0.5), e.atkId);
+        out += buf;
+        if (e.dead) out += ",\"d\":10";
+        out += "}";
+    }
+    return out;
+}
+
+String PlayerWorld::PackBits() const {
+    String out;
+    for (size_t i = 0; i < packs_.size(); i++) out += packs_[i].cd > 0 ? "0" : "1";
+    return out;
 }
 
 bool PlayerWorld::Enter(int id) {
@@ -495,6 +657,7 @@ bool PlayerWorld::SetInput(int id, int fwd, int side, int run, double yaw) {
 }
 
 void PlayerWorld::Step(double dt) {
+    stepEnemies(dt);
     for (size_t k = 0; k < packs_.size(); k++) if (packs_[k].cd > 0) { packs_[k].cd -= dt; if (packs_[k].cd < 0) packs_[k].cd = 0; }
     for (size_t i = 0; i < players_.size(); i++) {
         Player& p = players_[i];
@@ -636,7 +799,7 @@ void Players::attachFighter(Player* p) {
     if (p->armModel.empty()) spawner_->AddPart("arm.glb", &p->armModel);
     if (p->weaponShown != p->weapon) {
         if (!p->weaponModel.empty()) spawner_->RemoveModel(p->weaponModel);
-        static const char* kFiles[PlayerWorld::kWeapons] = {"sword.glb", "spear.glb", "axe.glb"};
+        static const char* kFiles[PlayerWorld::kWeapons] = {"sword.glb", "spear.glb", "axe.glb", "spear.glb"};
         p->weaponModel.clear();
         spawner_->AddPart(kFiles[p->weapon], &p->weaponModel);
         p->weaponShown = p->weapon;
@@ -707,16 +870,8 @@ String Players::StateJson(Engine& e, double time) {
     char buf[320];
     snprintf(buf, sizeof(buf), "{\"t\":%.3f,\"p\":[", time);
     out += buf;
-    bool first = true;
-    for (int i = 0; i < world_.Count(); i++) {
-        const Player& p = world_.At(i);
-        snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"n\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"yaw\":%.4f,\"sid\":%d,\"hp\":%d,\"w\":%d,\"ak\":%d,\"jh\":%.2f", first ? "" : ",", p.id, p.name.c_str(), p.x, p.y, p.z, p.yaw, p.sayId, static_cast<int>(p.hp + 0.5), p.weapon, p.atkId, p.jumpH);
-        out += buf;
-        if (p.dead) { snprintf(buf, sizeof(buf), ",\"d\":%d", static_cast<int>(p.respawnLeft * 10 + 0.5)); out += buf; }   // 쓰러져 있으면 다시 나타나기까지 남은 시간(0.1 초 단위)
-        if (p.sayLeft > 0 && !p.say.empty()) { out += ",\"s\":\""; out += p.say; out += "\""; }
-        out += "}";
-        first = false;
-    }
+    out += world_.StateItems();
+    bool first = out.empty();
     for (size_t i = 0; i < npcs_.size(); i++) {   // NPC: id -1, -2, ... (웹은 -id 번째 주민 모델로 그린다)
         ObjectInfo info;
         const Handle h = e.Find(npcs_[i]);
@@ -730,7 +885,7 @@ String Players::StateJson(Engine& e, double time) {
         first = false;
     }
     out += "],\"k\":\"";   // 치료 상자: 순서대로 1 이면 놓여 있고 0 이면 쓰여서 사라진 상태
-    for (int i = 0; i < world_.PackCount(); i++) out += world_.PackAt(i).cd > 0 ? "0" : "1";
+    out += world_.PackBits();
     out += "\"}";
     return out;
 }

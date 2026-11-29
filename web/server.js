@@ -187,9 +187,9 @@ wss.on('connection', function (ws, req) {
       if (now - (c.lastJump || 0) < 200) return;
       c.lastJump = now;
       toChild('jump ' + c.id);
-    } else if (m.type === 'weapon' && c.id) {   // 1 검, 2 창, 3 도끼
+    } else if (m.type === 'weapon' && c.id) {   // 1 검, 2 창, 3 도끼, 4 소총(적을 잡으면)
       const w = Math.floor(Number(m.w));
-      if (w >= 0 && w <= 2) toChild('weapon ' + c.id + ' ' + w);
+      if (w >= 0 && w <= 3) toChild('weapon ' + c.id + ' ' + w);
     } else if (m.type === 'attack' && c.id) {   // F / 클릭: 앞의 사람을 때린다 (서버가 쿨다운과 거리를 본다)
       const now = Date.now();
       if (now - (c.lastAttack || 0) < 250) return;
