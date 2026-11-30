@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""STEP(.step/.stp) 를 GLB 로 변환한다. 뷰어(simul_main)가 STEP 을 열 때 내부에서 호출한다.
+"""STEP(.step/.stp) 를 GLB 로 변환한다. (오류 메시지는 Windows 콘솔 코드페이지에서 깨지지 않도록 ASCII 로 쓴다.)
+ 뷰어(simul_main)가 STEP 을 열 때 내부에서 호출한다.
 
 사용법:
     python3 tools/step2glb.py 입력.step 출력.glb [--tol 0.01]
@@ -25,28 +26,28 @@ def main(argv):
             tol = float(argv[i + 1])
             args = [a for a in args if a != argv[i + 1]]
         except (IndexError, ValueError):
-            sys.stderr.write("--tol 뒤에는 숫자가 필요합니다\n")
+            sys.stderr.write("--tol needs a number\n")
             return 2
     if len(args) != 2:
-        sys.stderr.write("사용법: step2glb.py 입력.step 출력.glb [--tol 0.01]\n")
+        sys.stderr.write("usage: step2glb.py in.step out.glb [--tol 0.01]\n")
         return 2
     src, dst = args
     if not os.path.isfile(src):
-        sys.stderr.write("입력 파일이 없습니다: %s\n" % src)
+        sys.stderr.write("input file not found: %s\n" % src)
         return 2
     try:
         import cascadio
     except ImportError:
-        sys.stderr.write("cascadio 가 없습니다. 설치: pip install cascadio\n")
+        sys.stderr.write("cascadio is not installed for this python (%s). Install: \"%s\" -m pip install cascadio\n" % (sys.executable, sys.executable))
         return 3
     try:
         rc = cascadio.step_to_glb(src, dst, tol_linear=tol, tol_angular=0.5, tol_relative=False,
                                   merge_primitives=True, use_parallel=True)
     except Exception as e:  # cascadio 는 C++ 예외를 파이썬 예외로 올린다
-        sys.stderr.write("변환 실패: %s\n" % e)
+        sys.stderr.write("conversion failed: %s\n" % e)
         return 4
     if rc != 0 or not os.path.isfile(dst) or os.path.getsize(dst) == 0:
-        sys.stderr.write("변환 실패 (코드 %s): %s\n" % (rc, src))
+        sys.stderr.write("conversion failed (code %s): %s\n" % (rc, src))
         return 4
     return 0
 
