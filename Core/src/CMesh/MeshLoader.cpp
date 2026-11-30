@@ -4,6 +4,7 @@
 #include <sys/types.h>
 
 #include "CBase/Array.h"
+#include "CBase/Mutex.h"
 #include "FileUtil.h"
 
 namespace simul {
@@ -33,6 +34,12 @@ struct CacheEntry {
 simul::Array<CacheEntry>& Cache() {
     static simul::Array<CacheEntry> c;
     return c;
+}
+
+// 파일을 읽는 스레드와 화면 스레드가 같은 캐시를 쓴다. 캐시를 만지는 동안만 잠그고, 파싱은 잠그지 않는다.
+simul::Mutex& CacheMutex() {
+    static simul::Mutex m;
+    return m;
 }
 
 bool FileStamp(const simul::String& path, long long* size, long long* mtime) {
@@ -68,8 +75,9 @@ bool LoadMeshCached(const simul::String& path, Scene* out, simul::String* error)
     if (!out) out = &local;
     long long size = 0, mtime = 0;
     const bool stamped = FileStamp(path, &size, &mtime);
-    simul::Array<CacheEntry>& cache = Cache();
     if (stamped) {
+        simul::MutexLock lock(CacheMutex());
+        simul::Array<CacheEntry>& cache = Cache();
         for (size_t i = 0; i < cache.size(); i++) {
             if (cache[i].path == path && cache[i].size == size && cache[i].mtime == mtime) {
                 *out = cache[i].scene;
@@ -77,8 +85,10 @@ bool LoadMeshCached(const simul::String& path, Scene* out, simul::String* error)
             }
         }
     }
-    if (!LoadMesh(path, out, error)) return false;
+    if (!LoadMesh(path, out, error)) return false;   // 느린 부분 (파일 읽기, STEP 변환): 잠그지 않는다
     if (!stamped) return true;
+    simul::MutexLock lock(CacheMutex());
+    simul::Array<CacheEntry>& cache = Cache();
     for (size_t i = 0; i < cache.size(); i++) {   // 바뀐 파일의 옛 항목은 버린다
         if (cache[i].path == path) {
             cache.erase(cache.begin() + static_cast<ptrdiff_t>(i));
@@ -103,6 +113,9 @@ bool LoadMeshCached(const simul::String& path, Scene* out, simul::String* error)
     return true;
 }
 
-void ClearMeshCache() { Cache().clear(); }
+void ClearMeshCache() {
+    simul::MutexLock lock(CacheMutex());
+    Cache().clear();
+}
 
 }  // namespace simul

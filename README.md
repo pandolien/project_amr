@@ -181,6 +181,7 @@ simul::urdf::LoadRobotMeshes(robot, simul::urdf::LoadOptions(), &meshes);  // vi
 
 - 지원 형식: `.glb` `.gltf` `.stl`(ASCII/바이너리) `.obj`(+`.mtl`) `.dae` `.step` `.stp`(아래 참고). Draco/meshopt 압축 GLB, 스킨, 애니메이션은 지원하지 않습니다.
 - STEP(`.step` `.stp`): Core 에는 CAD 커널(OpenCASCADE)을 넣지 않고, 열 때 `tools/step2glb.py` 를 외부 프로세스로 실행해 GLB 로 바꾼 뒤 읽는다 (변환 결과는 임시 폴더에 두고 같은 파일이면 재사용). 한 번만 `pip install cascadio` 로 설치하면 된다 (무료, OpenCASCADE LGPL 2.1 + 예외; 별도 프로세스라 simul 의 빌드/배포물에는 들어가지 않는다). 저장소 폴더에서 실행하거나 `SIMUL_STEP2GLB`(스크립트 경로), `SIMUL_PYTHON`(python 경로), `SIMUL_TMP`(임시 폴더)를 지정한다. 곡면은 삼각형으로 근사되고 단위는 미터로 바뀐다. 예제: `Data/Object/samples/cylinder.step`.
+- 파일 읽기 스레드: 열기 대화상자와 끌어다 놓기로 연 파일은 화면 스레드가 아니라 읽기 전용 스레드(`CoreQt/FileLoader`)에서 읽는다 (파일 읽기, STEP 변환, 파싱). 읽는 동안 창은 계속 반응하고 상태바에 진행률(%)이 보인다. 진행률은 파일 개수와 단계(변환 -> 읽기 -> 장면에 올리기)로 계산한 값이며, 외부 프로세스인 STEP 변환은 도중 진행률을 알 수 없어 단계가 바뀔 때 갱신된다. OpenGL 자원은 화면 스레드에서만 만들 수 있으므로 장면에 올리는 마지막 단계만 화면 스레드에서 한다. 명령행 인자와 `--project` 로 여는 파일은 순서가 중요해서 기존처럼 바로 읽는다.
 - 좌표계: 로더는 파일 좌표를 그대로 두되, **DAE 는 `unit`(미터)과 `up_axis`(→ Z-up)를 읽는 즉시 정규화**합니다.
   GLB 는 Y-up 이라, URDF 안에서 읽을 때만 X축 +90° 회전으로 Z-up 에 맞춥니다 (`LoadOptions::glbYUpToZUp`, 기본 true).
 - URDF: rpy 는 URDF 규약(`Rz(yaw)·Ry(pitch)·Rx(roll)`)입니다. 지원 관절은 revolute / continuous / prismatic / fixed 이고,

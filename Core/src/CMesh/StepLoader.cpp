@@ -113,8 +113,7 @@ bool FindScript(simul::String* script) {
 
 }  // namespace
 
-bool LoadStep(const simul::String& path, Scene* out, simul::String* error) {
-    if (out) out->Clear();
+bool ConvertStepToGlb(const simul::String& path, simul::String* glbPath, simul::String* error) {
     long long size = 0, mtime = 0;
     if (!FileStamp(path, &size, &mtime)) {
         detail::SetError(error, "파일을 열 수 없습니다: " + path);
@@ -168,6 +167,14 @@ bool LoadStep(const simul::String& path, Scene* out, simul::String* error) {
             return false;
         }
     }
+    if (glbPath) *glbPath = glb;
+    return true;
+}
+
+bool LoadStep(const simul::String& path, Scene* out, simul::String* error) {
+    if (out) out->Clear();
+    simul::String glb;
+    if (!ConvertStepToGlb(path, &glb, error)) return false;
     if (!LoadGlb(glb, out, error)) {
         simul::RemoveFile(glb);   // 깨진 결과를 남겨 두면 계속 같은 오류가 난다
         return false;

@@ -148,6 +148,13 @@ if(SIMUL_BUILD_QT)
     target_compile_definitions(test_simulview PRIVATE SIMUL_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/Data")
     simul_set_warnings(test_simulview)
     add_test(NAME test_simulview COMMAND test_simulview)
+
+    add_executable(test_fileloader test_fileloader.cpp)
+    target_link_libraries(test_fileloader PRIVATE CoreQt)
+    target_compile_definitions(test_fileloader PRIVATE SIMUL_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/Data" SIMUL_TEST_TOOLS_DIR="${CMAKE_SOURCE_DIR}/tools")
+    simul_set_warnings(test_fileloader)
+    add_test(NAME test_fileloader COMMAND test_fileloader)
+    set_tests_properties(test_fileloader PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
 endif()
 
 add_executable(test_cprocess test_cprocess.cpp)

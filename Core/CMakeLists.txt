@@ -59,6 +59,7 @@ target_include_directories(Core SYSTEM PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/cgltf
     ${TINYXML2_INCLUDE_DIR})
 
-target_link_libraries(Core PUBLIC ${SIMUL_LAPACK_LIBS} ${TINYXML2_LIBRARY})
+find_package(Threads REQUIRED)   # CBase/Mutex (pthread)
+target_link_libraries(Core PUBLIC ${SIMUL_LAPACK_LIBS} ${TINYXML2_LIBRARY} Threads::Threads)
 
 simul_set_warnings(Core)

@@ -582,6 +582,8 @@ int PrintInfo(const Options& o) {
 #include <QMimeData>
 #include <QSurfaceFormat>
 #include <QStatusBar>
+#include <QProgressBar>
+#include <QPointer>
 #include <QTimer>
 
 #include <QCoreApplication>
@@ -598,6 +600,7 @@ int PrintInfo(const Options& o) {
 #include "CoreQt/LidarPlot.h"
 #include "CoreQt/SunPanel.h"
 #include "CoreQt/ModelViewer.h"
+#include "CoreQt/FileLoader.h"
 #include "CoreQt/StructurePanel.h"
 
 namespace {
@@ -614,7 +617,7 @@ public:
         for (size_t i = 0; i < o.packages.size(); i++)
             viewer_->LoadOptions().packagePaths.push_back(simul::MakePair(o.packages[i].first, o.packages[i].second));
         setCentralWidget(view_);
-        QObject::connect(view_, &SimulView::filesDropped, this, [this](const QStringList& paths) { for (int i = 0; i < paths.size(); i++) openFile(paths[i]); });
+        QObject::connect(view_, &SimulView::filesDropped, this, [this](const QStringList& paths) { openFilesAsync(paths); });
         setDockNestingEnabled(true);   // 도크를 서로 옆/위/아래, 탭으로 자유롭게 놓을 수 있다
 
         tree_ = view_->tree();   // 구조 트리는 3D 화면 안에 뜨는 창이다 (SimulView 가 선택/충돌 표시를 맞춘다)
@@ -691,7 +694,7 @@ public:
             const QString p = QFileDialog::getOpenFileName(
                 this, QString::fromUtf8("모델 또는 URDF 열기 (현재 장면에 추가됩니다)"), QString(),
                 QString::fromUtf8("3D 모델 / URDF (*.urdf *.glb *.gltf *.stl *.obj *.dae *.step *.stp);;모든 파일 (*)"));
-            if (!p.isEmpty()) openFile(p);
+            if (!p.isEmpty()) openFilesAsync(QStringList() << p);
         });
         QAction* closeAll = file->addAction(QString::fromUtf8("모두 닫기"));
         QObject::connect(closeAll, &QAction::triggered, this, [this]() {
@@ -910,6 +913,34 @@ public:
         });
         collisionLabel_ = new QLabel;
         statusBar()->addPermanentWidget(collisionLabel_);
+        // 파일 읽기는 화면 스레드와 나눈다: 읽기 스레드가 읽는 동안 창은 계속 반응하고, 진행률(%)을 상태바에 보인다.
+        loader_ = new simulqt::FileLoader(this);
+        loadBar_ = new QProgressBar;
+        loadBar_->setRange(0, 100);
+        loadBar_->setFixedWidth(160);
+        loadBar_->setTextVisible(true);
+        loadBar_->hide();
+        statusBar()->addPermanentWidget(loadBar_);
+        QObject::connect(loader_, &simulqt::FileLoader::Progress, this, [this](int percent, const QString& text) {
+            loadBar_->setValue(percent);
+            loadBar_->show();
+            statusBar()->showMessage(QString::fromUtf8("불러오는 중 %1%  %2").arg(percent).arg(text));
+        });
+        QObject::connect(loader_, &simulqt::FileLoader::FileReady, this, [this](const QString& path, bool ok, const QString& err) {
+            if (!ok) {
+                logError(QString::fromUtf8("열 수 없음: %1 - %2").arg(path).arg(err));
+                QMessageBox::warning(this, QString::fromUtf8("열 수 없음"), err);
+                return;
+            }
+            openFile(path);   // 이미 읽어 둔 것을 캐시에서 가져와 장면에 올린다 (화면 스레드에서 해야 하는 부분)
+        });
+        QObject::connect(loader_, &simulqt::FileLoader::AllDone, this, [this]() {
+            QTimer::singleShot(1500, this, [this]() {   // 100% 를 잠깐 보여 준 뒤 원래대로
+                if (loader_->Busy()) return;
+                loadBar_->hide();
+                statusBar()->showMessage(infoMessage_);
+            });
+        });
         QObject::connect(viewer_, &ModelViewer::structureChanged, this, [this]() {   // 단독 모델을 처음 돌리면 world 가 생겨 링크 구성이 바뀐다
             tree_->SetRobot(viewer_->Robot());
             tree_->SetCollidingLinks(viewer_->CollidingLinks());
@@ -1007,6 +1038,13 @@ public:
         }
         viewer_->FitView();
         return true;
+    }
+
+    // 사용자가 연 파일(열기 대화상자, 끌어다 놓기): 읽기는 다른 스레드에서 하고, 읽힌 것부터 장면에 올린다.
+    void openFilesAsync(const QStringList& paths) {
+        QStringList ok;
+        for (int i = 0; i < paths.size(); i++) if (!paths[i].isEmpty()) ok << paths[i];
+        if (!ok.isEmpty()) loader_->Enqueue(ok, viewer_->LoadOptions());
     }
 
     bool openFile(const QString& path) {
@@ -1431,7 +1469,9 @@ protected:
     }
     void dropEvent(QDropEvent* e) override {
         const QList<QUrl> urls = e->mimeData()->urls();
-        for (int i = 0; i < urls.size(); i++) openFile(urls[i].toLocalFile());
+        QStringList paths;
+        for (int i = 0; i < urls.size(); i++) paths << urls[i].toLocalFile();
+        openFilesAsync(paths);
     }
 
 private:
@@ -1688,6 +1728,8 @@ private:
     QDockWidget* dock_;
     StructurePanel* tree_;
     QLabel* collisionLabel_;
+    simulqt::FileLoader* loader_;   // 파일 읽기 스레드 (openFilesAsync)
+    QProgressBar* loadBar_;
     simul::dynamics::Simulator sim_;
     QTimer* simTimer_;
     QElapsedTimer simClock_;

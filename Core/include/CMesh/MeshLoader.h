@@ -37,6 +37,8 @@ bool LoadDaeFromString(const simul::String& xml, Scene* out, simul::String* erro
 //   환경변수: SIMUL_STEP2GLB(스크립트 경로), SIMUL_PYTHON(python 경로), SIMUL_TMP(임시 폴더).
 //   변환 도구가 없거나 python/cascadio 가 없으면 false 와 원인을 돌려준다. 단위는 미터.
 bool LoadStep(const simul::String& path, Scene* out, simul::String* error);
+// LoadStep 의 앞부분: STEP 을 GLB 로 바꿔 임시 폴더에 두고 그 경로를 돌려준다 (이미 변환한 같은 파일이면 바로 돌려준다).
+bool ConvertStepToGlb(const simul::String& path, simul::String* glbPath, simul::String* error);
 
 // 확장자(.glb .gltf .stl .obj .dae .step .stp, 대소문자 무시)로 형식을 골라 읽는다
 bool LoadMesh(const simul::String& path, Scene* out, simul::String* error);
