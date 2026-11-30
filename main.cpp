@@ -1,5 +1,5 @@
 // Project Simul (AMR + 로봇 팔) 진입점.
-//   simul_main [옵션] [파일]      파일: .urdf .glb .gltf .stl .obj .dae
+//   simul_main [옵션] [파일]      파일: .urdf .glb .gltf .stl .obj .dae .step .stp
 //   Qt 로 빌드했으면 3D 뷰어 창을 띄우고, 아니면 파일 정보만 출력한다 (--info 와 같음).
 #include "CEnv/Sun.h"
 #include "CBase/File.h"
@@ -135,7 +135,7 @@ struct Options {
 void PrintUsage(const char* exe) {
     printf(
         "사용법: %s [옵션] [파일]\n"
-        "  파일               .urdf .glb .gltf .stl .obj .dae (생략하면 빈 뷰어)\n"
+        "  파일               .urdf .glb .gltf .stl .obj .dae .step .stp (생략하면 빈 뷰어)\n"
         "  --info             창을 띄우지 않고 파일 정보만 출력\n"
         "  --object-panel     오브젝트 / 관절 값 도크를 연 채로 시작 (메뉴 보기에서도 켠다, Ctrl+J)\n"
         "  --project 파일     project.simul 을 연다 (모델과 배치를 복원)\n"
@@ -690,7 +690,7 @@ public:
         QObject::connect(open, &QAction::triggered, this, [this]() {
             const QString p = QFileDialog::getOpenFileName(
                 this, QString::fromUtf8("모델 또는 URDF 열기 (현재 장면에 추가됩니다)"), QString(),
-                QString::fromUtf8("3D 모델 / URDF (*.urdf *.glb *.gltf *.stl *.obj *.dae);;모든 파일 (*)"));
+                QString::fromUtf8("3D 모델 / URDF (*.urdf *.glb *.gltf *.stl *.obj *.dae *.step *.stp);;모든 파일 (*)"));
             if (!p.isEmpty()) openFile(p);
         });
         QAction* closeAll = file->addAction(QString::fromUtf8("모두 닫기"));

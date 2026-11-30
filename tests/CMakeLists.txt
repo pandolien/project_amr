@@ -74,6 +74,13 @@ target_link_libraries(test_cmesh PRIVATE Core)
 simul_set_warnings(test_cmesh)
 add_test(NAME test_cmesh COMMAND test_cmesh)
 
+add_executable(test_cstep test_cstep.cpp)
+target_link_libraries(test_cstep PRIVATE Core)
+target_compile_definitions(test_cstep PRIVATE SIMUL_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/Data" SIMUL_TEST_TOOLS_DIR="${CMAKE_SOURCE_DIR}/tools")
+simul_set_warnings(test_cstep)
+add_test(NAME test_cstep COMMAND test_cstep)
+set_tests_properties(test_cstep PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
+
 add_executable(test_cmesh_formats test_cmesh_formats.cpp)
 target_link_libraries(test_cmesh_formats PRIVATE Core)
 simul_set_warnings(test_cmesh_formats)

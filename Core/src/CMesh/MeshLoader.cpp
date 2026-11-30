@@ -14,8 +14,9 @@ bool LoadMesh(const simul::String& path, Scene* out, simul::String* error) {
     if (ext == "stl") return LoadStl(path, out, error);
     if (ext == "obj") return LoadObj(path, out, error);
     if (ext == "dae") return LoadDae(path, out, error);
+    if (ext == "step" || ext == "stp") return LoadStep(path, out, error);
     if (out) out->Clear();
-    detail::SetError(error, "지원하지 않는 형식입니다 (.glb .gltf .stl .obj .dae): " + path);
+    detail::SetError(error, "지원하지 않는 형식입니다 (.glb .gltf .stl .obj .dae .step .stp): " + path);
     return false;
 }
 

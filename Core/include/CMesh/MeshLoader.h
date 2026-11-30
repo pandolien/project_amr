@@ -9,7 +9,7 @@
 
 // 3D 파일 로더. 모든 함수는 성공하면 true, 실패하면 false 를 반환하고
 // error(NULL 가능)에 원인을 적는다. 실패한 경우 *out 의 내용은 비어 있다.
-// 지원 형식: GLB / glTF, STL(ASCII, 바이너리), OBJ(+MTL), COLLADA(DAE)
+// 지원 형식: GLB / glTF, STL(ASCII, 바이너리), OBJ(+MTL), COLLADA(DAE), STEP(외부 변환기 필요)
 namespace simul {
 
 // ---- GLB / glTF 2.0 (.glb, .gltf) : cgltf 사용
@@ -32,7 +32,13 @@ bool LoadObjFromString(const simul::String& text, Scene* out, simul::String* err
 bool LoadDae(const simul::String& path, Scene* out, simul::String* error);
 bool LoadDaeFromString(const simul::String& xml, Scene* out, simul::String* error);
 
-// 확장자(.glb .gltf .stl .obj .dae, 대소문자 무시)로 형식을 골라 읽는다
+// ---- STEP (.step .stp). Core 는 CAD 커널을 링크하지 않으므로 tools/step2glb.py (python + cascadio) 를
+//   외부 프로세스로 실행해 GLB 로 바꾼 뒤 읽는다. 결과는 임시 폴더에 두고 같은 파일이면 다시 쓴다.
+//   환경변수: SIMUL_STEP2GLB(스크립트 경로), SIMUL_PYTHON(python 경로), SIMUL_TMP(임시 폴더).
+//   변환 도구가 없거나 python/cascadio 가 없으면 false 와 원인을 돌려준다. 단위는 미터.
+bool LoadStep(const simul::String& path, Scene* out, simul::String* error);
+
+// 확장자(.glb .gltf .stl .obj .dae .step .stp, 대소문자 무시)로 형식을 골라 읽는다
 bool LoadMesh(const simul::String& path, Scene* out, simul::String* error);
 
 // LoadMesh 와 같지만 최근에 읽은 파일은 메모리에 두었다가 다시 쓴다 (파일의 크기와 수정 시각이 같을 때만).

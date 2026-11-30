@@ -155,7 +155,7 @@ QList<QMenu*> SimulView::defaultMenus() {
     QAction* open = file->addAction(QString::fromUtf8("열기 (추가)..."));
     connect(open, &QAction::triggered, this, [this]() {
         const QStringList paths = QFileDialog::getOpenFileNames(this, QString::fromUtf8("모델 또는 URDF 열기 (현재 장면에 추가됩니다)"), QString(),
-                                                                QString::fromUtf8("3D 모델 / URDF (*.urdf *.glb *.gltf *.stl *.obj *.dae);;모든 파일 (*)"));
+                                                                QString::fromUtf8("3D 모델 / URDF (*.urdf *.glb *.gltf *.stl *.obj *.dae *.step *.stp);;모든 파일 (*)"));
         if (paths.isEmpty()) return;
         if (receivers(SIGNAL(filesDropped(QStringList))) > 0) emit filesDropped(paths);
         else for (int i = 0; i < paths.size(); i++) viewer_->AddFile(paths[i]);
