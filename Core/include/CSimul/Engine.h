@@ -73,6 +73,9 @@ public:
     virtual bool SetJoint(int index, const String& joint, double value, String* error) = 0;
     // 지금 겹쳐 있는 충돌 쌍. 충돌 검사를 하지 않는 호스트는 비워 두면 된다
     virtual void ReadCollisions(Array<ContactInfo>* out) const { out->clear(); }
+    // 한 틱 동안 적용하는 자세/관절 변경을 감싼다. 호스트가 비싼 갱신(충돌 검사, 경계 계산, 화면)을 틱 끝에 한 번만 하게 해 준다
+    virtual void BeginUpdate() {}
+    virtual void EndUpdate() {}
 };
 
 enum EventType {

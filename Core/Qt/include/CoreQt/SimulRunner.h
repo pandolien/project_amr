@@ -19,6 +19,8 @@ public:
     void ReadCollisions(simul::Array<simul::sim::ContactInfo>* out) const override;
     bool SetPose(int index, const dhPose& pose, simul::String* error) override;
     bool SetJoint(int index, const simul::String& joint, double value, simul::String* error) override;
+    void BeginUpdate() override;
+    void EndUpdate() override;
 
 private:
     ModelViewer* viewer_;

@@ -1436,6 +1436,11 @@ public:
     }
 
     bool openFile(const QString& path) {
+        if (batchDepth_ > 0) {   // 묶음 안: 모델만 올리고 화면/트리 갱신은 EndSpawnBatch 에서 한 번만
+            QString berr;
+            if (!viewer_->AddFile(path, &berr)) { logError(QString::fromUtf8("열 수 없음: %1 - %2").arg(path).arg(berr)); return false; }
+            return true;
+        }
         const bool beamsWere = viewer_->LidarEnabled() && viewer_->LidarDrawn();
         const bool graphWere = lidarDock_ && lidarDock_->isVisible();
         QString err;
@@ -1815,6 +1820,7 @@ public:
     }
 
     void removeModel(int model) {
+        if (batchDepth_ > 0) { viewer_->RemoveModel(model); return; }   // 묶음 안: 갱신은 EndSpawnBatch 에서 한 번만
         const bool beamsWere = viewer_->LidarEnabled() && viewer_->LidarDrawn();
         const bool graphWere = lidarDock_ && lidarDock_->isVisible();
         const QString name = viewer_->ModelName(model);
@@ -2141,10 +2147,31 @@ private:
         explicit CamSave(ModelViewer* viewer) : v(viewer), target(viewer->CameraTarget()), dist(viewer->CameraDistance()), yaw(viewer->CameraYaw()), pitch(viewer->CameraPitch()) {}
         ~CamSave() { v->SetCamera(target, dist, yaw, pitch); }
     };
+    // 접속/퇴장/무기 교체가 모델을 열 몇 개씩 올리고 내리므로, 한 명령 동안은 월드 합치기와 화면 갱신을 한 번으로 묶는다
+    void beginSpawnBatch() {
+        if (batchDepth_++ > 0) return;
+        batchBeams_ = viewer_->LidarEnabled() && viewer_->LidarDrawn();
+        batchGraph_ = lidarDock_ && lidarDock_->isVisible();
+        showLidar(false);
+        viewer_->BeginBatch();
+    }
+    void endSpawnBatch() {
+        if (batchDepth_ == 0 || --batchDepth_ > 0) return;
+        viewer_->EndBatch();
+        afterLoad(QString::fromUtf8("접속자 변경"));
+        applyLidar(cli_);
+        applyCamera(cli_);
+        if (batchBeams_ && lidarSpec_.link >= 0) showLidarBeams(true);
+        if (batchGraph_ && lidarSpec_.link >= 0) showLidarGraph(true);
+    }
+    int batchDepth_ = 0;
+    bool batchBeams_ = false, batchGraph_ = false;
     struct WebSpawner : simul::sim::PlayerSpawner {
         MainWindow* owner = nullptr;
         QString dir;
         bool ownArm_ = false;
+        void BeginBatch() override { owner->beginSpawnBatch(); }
+        void EndBatch() override { owner->endSpawnBatch(); }
         bool UsesPuppet() const override { return QFileInfo(dir + "/villagers/human_parts/p0.glb").isFile(); }
         bool UsesOwnArm() const override { return ownArm_ || UsesPuppet() || QFileInfo(dir + "/villagers/human_idle.glb").isFile(); }
         bool AddModel(int id, simul::String* modelName) override {

@@ -270,6 +270,9 @@ public:
     virtual bool UsesPuppet() const { return false; }   // 몸을 마디 모델로 나눠 올릴 수 있으면 true (human_parts/p0.glb ...)
     virtual bool UsesOwnArm() const { return false; }   // 모델이 팔을 몸에 달고 있으면 true: 따로 오른팔 부품을 올리지 않는다
     virtual bool AddPart(const String& file, String* modelName) { (void)file; (void)modelName; return false; }   // 팔/무기 같은 부품 모델 (arm.glb, sword.glb, ...) 을 올린다
+    // 모델을 여러 개 올리고 내릴 때 감싼다: 안쪽에서는 이름만 정하고, 월드 합치기/화면 갱신은 EndBatch 에서 한 번만 한다 (모델 하나마다 전체를 다시 만들면 접속자가 늘수록 몇 초씩 멈춘다)
+    virtual void BeginBatch() {}
+    virtual void EndBatch() {}
 };
 
 // 군인을 마디(몸통, 머리, 팔, 다리 …)로 나눈 인형. 마디마다 모델 하나, 동작(Idle/Walk/Run)은 프레임별 자세 표(human_anim.txt)로 재생한다.

@@ -159,6 +159,39 @@ void testFailure() {
     check(r.ticks == 1, "tick still runs");
 }
 
+struct CountingBackend : FakeBackend {
+    int begins, ends;
+    mutable int objectCountCalls;
+    CountingBackend() : begins(0), ends(0), objectCountCalls(0) {}
+    void BeginUpdate() override { begins++; }
+    void EndUpdate() override { ends++; }
+    int ObjectCount() const override { objectCountCalls++; return FakeBackend::ObjectCount(); }
+};
+struct FindInTick : Listener {   // 접속자 인형처럼 틱 안에서 오브젝트를 이름으로 여러 번 찾는다
+    int finds;
+    FindInTick() : finds(0) {}
+    void OnTick(Engine& e, double, double) override { for (int i = 0; i < 20; i++) { e.Find("a"); finds++; } }
+};
+
+void testBatchedUpdate() {
+    CountingBackend b;
+    b.add("a", false);
+    b.add("b", false);
+    Engine e(&b);
+    FindInTick l;
+    e.SetListener(&l);
+    const Handle a = e.Find("a");
+    for (int t = 0; t < 3; t++) {
+        e.SetPose(a, dhPose(dhVector(static_cast<float>(t), 0, 0), dhQuat()));
+        e.SetPose(e.Find("b"), dhPose(dhVector(0, static_cast<float>(t), 0), dhQuat()));
+        e.Step(0.1);
+    }
+    check(b.begins == 3 && b.ends == 3, "backend gets exactly one BeginUpdate/EndUpdate per Step, around all queued commands");
+    const int before = b.objectCountCalls;
+    e.Step(0.1);
+    check(l.finds >= 80 && b.objectCountCalls - before <= 2, "Find inside a tick does not re-scan every object (no Refresh per call)");
+}
+
 }  // namespace
 
 int main() {
@@ -166,6 +199,7 @@ int main() {
     testCommands();
     testMotion();
     testFailure();
+    testBatchedUpdate();
     if (g_fail) {
         printf("test_csimul: %d failure(s)\n", g_fail);
         return 1;

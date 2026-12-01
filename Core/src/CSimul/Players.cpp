@@ -911,8 +911,17 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     }
 }
 
+namespace {
+struct SpawnBatch {   // 범위 안의 모델 추가/제거를 한 번의 재구성으로 묶는다
+    PlayerSpawner* s;
+    explicit SpawnBatch(PlayerSpawner* sp) : s(sp) { if (s) s->BeginBatch(); }
+    ~SpawnBatch() { if (s) s->EndBatch(); }
+};
+}  // namespace
+
 bool Players::Join(int id, const String& name) {
     if (!world_.Join(id, name)) return false;
+    SpawnBatch batch(spawner_);
     String model;
     Array<String> parts;
     if (spawner_ && puppet_.parts > 0 && spawner_->UsesPuppet()) {   // 마디 인형: 몸을 마디 모델들로 올린다
@@ -946,6 +955,7 @@ void Players::Leave(int id) {
     const String arm = p->armModel, weapon = p->weaponModel;
     const Array<String> parts = p->partModels;
     world_.Leave(id);
+    SpawnBatch batch(spawner_);
     for (size_t k = 0; spawner_ && k < parts.size(); k++) spawner_->RemoveModel(parts[k]);
     if (spawner_ && !model.empty()) spawner_->RemoveModel(model);
     if (spawner_ && !arm.empty()) spawner_->RemoveModel(arm);
@@ -974,6 +984,7 @@ bool Players::Command(const String& line) {
         int w = 0;
         if (sscanf(line.c_str(), "%*s %d %d", &id, &w) == 2) {
             const bool ok = world_.SetWeapon(id, w);
+            SpawnBatch batch(spawner_);
             if (ok) attachFighter(world_.Find(id));
             return ok;
         }

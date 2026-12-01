@@ -100,7 +100,11 @@ StructurePanel::StructurePanel(QWidget* parent) : QTreeWidget(parent) {
     setUniformRowHeights(true);
     setAlternatingRowColors(true);
     setSelectionMode(QAbstractItemView::SingleSelection);
-    header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    header()->setSectionResizeMode(QHeaderView::Interactive);   // ResizeToContents 는 항목이 바뀔 때마다 모든 행의 폭을 다시 잰다 (행 수의 제곱으로 느려진다)
+    resizeTimer_ = new QTimer(this);
+    resizeTimer_->setSingleShot(true);
+    resizeTimer_->setInterval(150);
+    connect(resizeTimer_, &QTimer::timeout, this, [this]() { for (int c = 0; c < 3; c++) resizeColumnToContents(c); });
     header()->setStretchLastSection(true);
     connect(this, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* cur, QTreeWidgetItem*) { onCurrentChanged(cur); });
     setContextMenuPolicy(Qt::CustomContextMenu);
@@ -109,6 +113,8 @@ StructurePanel::StructurePanel(QWidget* parent) : QTreeWidget(parent) {
         emit linkContextMenuRequested(it ? it->data(0, kLinkRole).toInt() : -1, viewport()->mapToGlobal(pos));
     });
 }
+
+void StructurePanel::scheduleResize() { if (resizeTimer_) resizeTimer_->start(); }
 
 void StructurePanel::SetUiScale(double s) {
     scale_ = s;
@@ -138,11 +144,14 @@ void StructurePanel::SetRobot(const simul::urdf::Robot& robot) {
         if (p >= 0) childJoints[static_cast<size_t>(p)].push_back(static_cast<int>(j));
     }
 
+    setUpdatesEnabled(false);
     blockSignals(true);
     addLink(nullptr, robot, robot.root, -1, childJoints);
     expandAll();
     blockSignals(false);
+    setUpdatesEnabled(true);
     setCurrentItem(nullptr);
+    scheduleResize();
 }
 
 void StructurePanel::addLink(QTreeWidgetItem* parent, const simul::urdf::Robot& robot, int link, int viaJoint,
@@ -188,10 +197,13 @@ void StructurePanel::addLink(QTreeWidgetItem* parent, const simul::urdf::Robot& 
 void StructurePanel::SetScene(const simul::Scene& scene) {
     Clear();
     blockSignals(true);
+    setUpdatesEnabled(false);
     for (size_t r = 0; r < scene.roots.size(); r++) addNode(nullptr, scene, scene.roots[r]);
     expandAll();
+    setUpdatesEnabled(true);
     blockSignals(false);
     setCurrentItem(nullptr);
+    scheduleResize();
 }
 
 void StructurePanel::addNode(QTreeWidgetItem* parent, const simul::Scene& scene, int node) {
@@ -255,7 +267,7 @@ void StructurePanel::SetJointNotes(const simul::Map<simul::String, simul::Pair<Q
         const bool warn = n->second.second;
         const bool known = it->data(2, kWarnRole).isValid();
         const bool sameWarn = known && it->data(2, kWarnRole).toBool() == warn;
-        if (it->text(2) != n->second.first) it->setText(2, n->second.first);
+        if (it->text(2) != n->second.first) { it->setText(2, n->second.first); scheduleResize(); }
         if (sameWarn) continue;
         it->setData(2, kWarnRole, warn);
         it->setForeground(2, warn ? QBrush(dark_ ? kHit : QColor(220, 50, 50)) : (dark_ ? QBrush(kMuted) : QBrush()));

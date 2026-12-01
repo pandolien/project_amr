@@ -158,7 +158,7 @@ int Engine::Refresh() {
 }
 
 Handle Engine::Find(const String& name) {
-    Refresh();
+    if (!inStep_) Refresh();   // 틱 안에서는 Step 첫머리에서 이미 맞췄고, 틱 도중에는 모델이 더해지거나 빠지지 않는다 (접속자 수의 제곱으로 느려지던 곳)
     for (size_t i = 0; i < order_.size(); i++)
         if (slots_[static_cast<size_t>(order_[i].slot)].name == name) return order_[i];
     return Handle();
@@ -465,8 +465,10 @@ bool Engine::Step(double dt, String* error) {
     Refresh();
     Array<Command> cmds;
     cmds.swap(commands_);
+    if (backend_) backend_->BeginUpdate();
     for (size_t i = 0; i < cmds.size(); i++) applyCommand(cmds[i]);
     advance(dt);
+    if (backend_) backend_->EndUpdate();
     time_ += dt;
     lastDt_ = dt;
     tick_++;

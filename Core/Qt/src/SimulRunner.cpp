@@ -50,6 +50,9 @@ bool ViewerBackend::ReadObject(int index, ObjectInfo* out) const {
     return true;
 }
 
+void ViewerBackend::BeginUpdate() { viewer_->BeginPoseBatch(); }
+void ViewerBackend::EndUpdate() { viewer_->EndPoseBatch(); }
+
 bool ViewerBackend::SetPose(int index, const dhPose& pose, String* error) {
     if (index < 0 || index >= viewer_->ModelCount()) {
         if (error) *error = "모델이 없습니다";

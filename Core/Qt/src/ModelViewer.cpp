@@ -1122,6 +1122,7 @@ bool ModelViewer::AddFile(const QString& path, QString* error) {
         world_.SetPlacement(0, dhMat::Trans(objectPos_.x, objectPos_.y, objectPos_.z));
         objectPos_ = dhVector(0, 0, 0);
     }
+    if (batchDepth_ > 0) { batchDirty_ = true; return true; }   // 묶음 안: 합치기는 EndBatch 에서
     if (!rebuildWorld(error)) {
         world_.Remove(world_.size() - 1);  // 합치지 못하면 추가를 취소한다
         if (hadOne) {
@@ -1155,12 +1156,28 @@ void ModelViewer::CloseAll() {
     emit robotChanged();
 }
 
+bool ModelViewer::EndBatch() {
+    if (batchDepth_ > 0) batchDepth_--;
+    if (batchDepth_ > 0 || !batchDirty_) return true;
+    batchDirty_ = false;
+    if (world_.size() == 0) {
+        Clear();
+        emit modelChanged();
+        emit robotChanged();
+        return true;
+    }
+    const bool ok = rebuildWorld(nullptr, true);
+    update();
+    return ok;
+}
+
 void ModelViewer::RemoveModel(int index) {
     if (index < 0 || static_cast<size_t>(index) >= world_.size()) return;
     const bool wasComposite = world_.Composite();
     // 둘 중 하나를 지워 하나만 남으면 그 모델의 자세를 가져간다 (회전이 있으면 world 아래에 그대로 둔다)
     const dhMat last = world_.size() == 2 ? world_.entry(static_cast<size_t>(1 - index)).placement : dhMat();
     world_.Remove(static_cast<size_t>(index));
+    if (batchDepth_ > 0) { batchDirty_ = true; return; }   // 묶음 안: 합치기는 EndBatch 에서
     if (world_.size() == 0) {
         Clear();
         emit modelChanged();
@@ -1253,8 +1270,22 @@ void ModelViewer::SetModelPose(int index, const dhMat& pose) {
     for (size_t j = 0; j < robot_.joints.size(); j++) {
         if (robot_.joints[j].child == root && robot_.joints[j].parent == "world") robot_.joints[j].origin = pose;
     }
+    if (poseBatch_ > 0) { poseDirty_ = true; return; }   // 틱 안: 나머지 갱신은 EndPoseBatch 에서 한 번만
     linkT_ = robot_.LinkTransforms(q_);
     minZValid_ = false; modelSigDirty_ = true;   // 모델마다 자세가 바뀌었는지는 syncModelCaches 가 따로 본다
+    recomputeCollisions();
+    updateBounds();
+    update();
+    emit modelChanged();
+    emit objectMoved();
+}
+
+void ModelViewer::EndPoseBatch() {
+    if (poseBatch_ > 0) poseBatch_--;
+    if (poseBatch_ > 0 || !poseDirty_) return;
+    poseDirty_ = false;
+    linkT_ = robot_.LinkTransforms(q_);
+    minZValid_ = false; modelSigDirty_ = true;
     recomputeCollisions();
     updateBounds();
     update();

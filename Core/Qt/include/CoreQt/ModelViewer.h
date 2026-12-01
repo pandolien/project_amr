@@ -53,6 +53,12 @@ public:
     bool LoadFile(const QString& path, QString* error = nullptr);  // 모두 지우고 이 파일 하나만 올린다
     void CloseAll();
     void RemoveModel(int index);
+    // 모델을 여러 개 더하고 빼는 동안 월드 합치기를 미뤘다가 EndBatch 에서 한 번만 한다 (모델 하나마다 전체를 다시 만들지 않는다)
+    void BeginBatch() { batchDepth_++; }
+    bool EndBatch();
+    // 한 틱 안의 자세 변경 여러 개를 모았다가 EndPoseBatch 에서 충돌 검사, 경계 계산, 화면 갱신을 한 번만 한다
+    void BeginPoseBatch() { poseBatch_++; }
+    void EndPoseBatch();
     int ModelCount() const { return static_cast<int>(world_.size()); }
     QString ModelName(int index) const;
     QString ModelSourcePath(int index) const;           // 읽은 파일 (파일 없이 만든 도형이면 빈 문자열)
@@ -392,6 +398,10 @@ private:
     bool lidarDraw_;
     simul::urdf::World world_;      // 올려 둔 모델들 (합친 결과가 robot_)
     bool rebuildWorld(QString* error, bool keepView = false);
+    int batchDepth_ = 0;
+    int poseBatch_ = 0;
+    bool poseDirty_ = false;
+    bool batchDirty_ = false;
     bool ensureComposite();                 // 모델 하나를 world 아래로 옮긴다 (이동량은 attach 관절로)
     int hitRing(const QPoint& pos, float* angle) const;   // 마우스 아래의 회전 링 (0 x, 1 y, 2 z, 없으면 -1)
     void drawRings(const QMatrix4x4& proj, const QMatrix4x4& view);

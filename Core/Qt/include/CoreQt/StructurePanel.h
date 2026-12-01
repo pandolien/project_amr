@@ -2,6 +2,7 @@
 #define CORECQT_STRUCTUREPANEL_H
 
 #include <QString>
+#include <QTimer>
 #include <QTreeWidget>
 #include "CBase/Map.h"
 #include "CBase/String.h"
@@ -40,6 +41,8 @@ signals:
     void linkContextMenuRequested(int link, const QPoint& globalPos);  // 링크 항목에서 마우스 오른쪽 버튼 (링크가 아닌 곳은 -1)
 
 private:
+    void scheduleResize();   // 열 폭 맞춤은 모아서 한 번만 (항목이 바뀔 때마다 모든 행을 다시 재면 행이 수백 개일 때 멈춘다)
+    QTimer* resizeTimer_ = nullptr;
     void onCurrentChanged(QTreeWidgetItem* cur);
     void addLink(QTreeWidgetItem* parent, const simul::urdf::Robot& robot, int link, int viaJoint,
                  const simul::Array<simul::Array<int> >& childJoints);

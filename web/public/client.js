@@ -1149,4 +1149,4 @@ function frame() {
   renderer.render(scene, camera);
 }
 frame();
-window.__game = { project: (x, y, z) => new THREE.Vector3(x, y, z).project(camera).y, players, rooms, get zone() { return myZone; }, enter: () => ws.send(JSON.stringify({ type: 'enter' })), look: (y, p) => { yaw = y; pitch = p || 0; }, setTime: (i) => { timeIdx = i; applyTime(); }, lamps, get myId() { return myId; }, get state() { return lastState; }, get camera() { return camera; }, get yaw() { return yaw; } };   // 시험용
+window.__game = { renderer, project: (x, y, z) => new THREE.Vector3(x, y, z).project(camera).y, players, rooms, get zone() { return myZone; }, enter: () => ws.send(JSON.stringify({ type: 'enter' })), look: (y, p) => { yaw = y; pitch = p || 0; }, setTime: (i) => { timeIdx = i; applyTime(); }, lamps, get myId() { return myId; }, get state() { return lastState; }, get camera() { return camera; }, get yaw() { return yaw; } };   // 시험용
