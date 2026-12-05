@@ -22,6 +22,11 @@ target_link_libraries(test_cforcetorque PRIVATE Core)
 simul_set_warnings(test_cforcetorque)
 add_test(NAME test_cforcetorque COMMAND test_cforcetorque)
 
+add_executable(test_cspline test_cspline.cpp)
+target_link_libraries(test_cspline PRIVATE Core)
+simul_set_warnings(test_cspline)
+add_test(NAME test_cspline COMMAND test_cspline)
+
 add_executable(test_cimu test_cimu.cpp)
 target_link_libraries(test_cimu PRIVATE Core)
 simul_set_warnings(test_cimu)

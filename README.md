@@ -43,6 +43,7 @@ project_simul/
 | CEnv | 환경: 태양 위치 (날짜/시각/위치 -> 방위각, 고도, 일출/일몰) | 3d |
 | CSensor | 센서 시뮬레이션 (2D/3D 라이다: 레이캐스트 부채꼴, 잡음, 범위 / 카메라: BGR 컬러 + 깊이 영상 / 힘·토크 센서: 관절 전달 하중 / IMU: 가속도·자이로·자세 / 엔코더·차동 구동 오도메트리: 휠·관절, 양자화·잡음, 위치 적분 / 모두 편향·잡음·포화) | CCollision, CDynamics, 3d |
 | CKinematics | 범용 수치 역기구학 (감쇠 최소제곱, 관절 한계, mimic) | 3d, CURDF |
+| CSpline | 3차원 곡선 (공통 인터페이스 Curve, 점을 지나는 자연 3차 스플라인, 곡선 거리 기준 위치/접선/일정 간격 샘플) | 3d, CBase |
 | CDynamics | 동역학: 중력 토크, 질량중심 (double 계산, SI 단위) | 3d, CURDF |
 | CSimul | 시뮬레이션 | CDynamics |
 | CProcess | 물류 공정: 물건을 A 지점에서 B 지점으로 옮긴다 (로봇 없이 직선 이동, 상태/이벤트) | 3d |
@@ -201,6 +202,20 @@ simul::urdf::LoadRobotMeshes(robot, simul::urdf::LoadOptions(), &meshes);  // vi
 | `Simulator` | RK4(1/500 초 이하)로 (q, qd) 적분. limit 에서 멈춤, 모터 토크 기본 0 |
 
 검증: 정지 상태 RNEA = 중력 토크, M 이 대칭이고 양의 정부호, `RNEA(qdd) = M qdd`, 코리올리/원심력/자이로 항을 **질량 행렬의 수치 미분**으로 독립 계산해서 대조, 감쇠 없는 에너지 보존(회전/이동/mimic/회전된 관성 텐서), 진자 주기 `2π sqrt(M / (m g L))`, 점성 감쇠 `exp(-d t / M)`, 쿨롱 마찰 감속 `f / M`, limit 정지. 변이 테스트 13종을 모두 잡았습니다.
+
+## 스플라인 (CSpline: CubicSpline.h)
+
+입력한 3차원 점을 모두 지나는 매끄러운 곡선을 만듭니다. `s` 는 시작점에서 곡선을 따라 잰 거리(m)입니다.
+
+```cpp
+simul::spline::CubicSpline curve;
+if (curve.Build(points)) {
+    dhVector p = curve.PositionAtDistance(s);   // 거리 s 의 위치
+    dhVector t = curve.TangentAtDistance(s);    // 거리 s 의 진행 방향(단위벡터)
+    simul::Array<dhVector> path;
+    curve.Sample(0.01, &path);                  // 1 cm 이하의 같은 간격
+}
+```
 
 ## 역기구학 (CKinematics: IK.h)
 
