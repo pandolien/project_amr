@@ -440,6 +440,43 @@ void testLidarSensor() {
     check(!LoadUrdfFromString(simul::String(base) + "<gazebo reference='a'><sensor type='ray'><pose>1 2 3</pose><ray/></sensor></gazebo></robot>", &r, &err), "short pose rejected");
 }
 
+// 예제 Data/Object/samples/amr.urdf, amr_arm.urdf: 4륜 스키드 스티어 AMR 과 그 위에 얹은 팔
+void testAmrSamples() {
+    const simul::String dir = simul::String(SIMUL_TEST_DATA_DIR) + "/Object/samples/";
+    Robot r;
+    simul::String err;
+    check(LoadUrdf(dir + "amr.urdf", &r, &err), ("amr sample loads: " + err).c_str());
+    check(r.links[static_cast<size_t>(r.root)].name == "base_link", "amr root is base_link");
+    const char* wheels[4] = {"wheel_fl_joint", "wheel_rl_joint", "wheel_fr_joint", "wheel_rr_joint"};
+    const double wx[4] = {0.2, -0.2, 0.2, -0.2}, wy[4] = {0.25, 0.25, -0.25, -0.25};
+    for (int i = 0; i < 4; ++i) {
+        const int j = r.FindJoint(wheels[i]);
+        check(j >= 0 && r.joints[static_cast<size_t>(j)].type == kJointContinuous, "wheel joint is continuous");
+        if (j < 0) continue;
+        const Joint& jj = r.joints[static_cast<size_t>(j)];
+        check(nearly(jj.axis.x, 0) && nearly(jj.axis.y, 1) && nearly(jj.axis.z, 0), "wheel axis is +Y");
+        check(posIs(jj.origin, wx[i], wy[i], 0.1), "wheel position (radius 0.1 -> touches z = 0)");
+    }
+    // 같은 쪽 앞뒤 바퀴는 같이 돈다: 구동 관절은 좌/우 두 개
+    check(r.ActuatedJoints().size() == 2, "skid steer: two actuated joints (left, right)");
+    JointValues q;
+    q["wheel_fl_joint"] = 1.0f;
+    q["wheel_fr_joint"] = -0.5f;
+    check(nearly(r.EffectiveJointValue(q, r.FindJoint("wheel_rl_joint")), 1.0), "rear left follows front left");
+    check(nearly(r.EffectiveJointValue(q, r.FindJoint("wheel_rr_joint")), -0.5), "rear right follows front right");
+    simul::Array<dhMat> T = r.LinkTransforms(JointValues());
+    check(posIs(T[static_cast<size_t>(r.FindLink("arm_mount"))], 0.1, 0, 0.31), "arm mount on top plate");
+
+    Robot a;
+    check(LoadUrdf(dir + "amr_arm.urdf", &a, &err), ("amr_arm sample loads: " + err).c_str());
+    check(a.links[static_cast<size_t>(a.root)].name == "base_link", "amr_arm root is the AMR body");
+    check(a.ActuatedJoints().size() == 2 + 4, "amr_arm: 2 wheels + 4 arm joints");
+    T = a.LinkTransforms(JointValues());
+    // 팔 어깨는 장착부(0.31) + 팔 베이스 높이(0.1) 위
+    check(posIs(T[static_cast<size_t>(a.FindLink("shoulder"))], 0.1, 0, 0.41), "arm shoulder above mount");
+    check(posIs(T[static_cast<size_t>(a.FindLink("tool"))], 0.1 + 0.6 + 0.5, 0, 0.71), "tool at full reach");
+}
+
 int main() {
     testCameraSensor();
     testLidarSensor();
@@ -449,6 +486,7 @@ int main() {
     testRpyConvention();
     testErrors();
     testMeshes();
+    testAmrSamples();
     if (g_fail == 0) printf("test_curdf: all passed\n");
     return g_fail == 0 ? 0 : 1;
 }
