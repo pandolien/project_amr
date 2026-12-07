@@ -1,0 +1,285 @@
+<?xml version="1.0"?>
+<!-- 4WS(4륜 독립 조향·독립 구동, 스워브) AMR, 기본 도형만 사용.
+     바퀴 Ø0.2 m 4개가 각자 조향 모듈에 달려 있다: steer_XX_joint (세로축 z, ±180도) + wheel_XX_joint (구동, continuous).
+     XX = fl, fr, rl, rr (앞왼, 앞오, 뒤왼, 뒤오). 바퀴 중심 (±0.27, ±0.17, 0.1) -> 축거 0.54 m, 윤거 0.34 m.
+     조향축이 바퀴 중심을 지나고 차체(0.8 x 0.6) 안쪽에 있어서 어느 각도로 돌려도 바퀴가 차체 밖으로 나가지 않는다.
+     질량(총 약 52 kg)과 바퀴 effort 는 knowledge/design/motor_selection.md 소형 시나리오 가정값 -->
+<robot name="amr">
+  <material name="body"><color rgba="0.92 0.93 0.95 1"/></material>
+  <material name="black"><color rgba="0.12 0.12 0.13 1"/></material>
+  <material name="gray"><color rgba="0.55 0.57 0.62 1"/></material>
+  <material name="yellow"><color rgba="0.98 0.78 0.1 1"/></material>
+  <material name="orange"><color rgba="0.95 0.5 0.15 1"/></material>
+  <material name="blue"><color rgba="0.2 0.45 0.9 1"/></material>
+  <material name="green"><color rgba="0.25 0.75 0.4 1"/></material>
+
+  <!-- 차체(데크). base_link 원점 = 바닥 위 차체 중심 (바퀴 접지면 z = 0), +X 가 앞.
+       데크는 z 0.24 ~ 0.40, 조향 모듈 4개가 그 아래에 매달린다 -->
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0 0 0.32"/>
+      <mass value="40.0"/>
+      <inertia ixx="1.2853" ixy="0" ixz="0" iyy="2.2187" iyz="0" izz="3.3333"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0.32"/>
+      <geometry><box size="0.8 0.6 0.16"/></geometry>
+      <material name="body"/>
+    </visual>
+    <visual>
+      <!-- 앞쪽 표시 띠 -->
+      <origin xyz="0.401 0 0.32"/>
+      <geometry><box size="0.004 0.4 0.04"/></geometry>
+      <material name="yellow"/>
+    </visual>
+    <visual>
+      <!-- 범퍼 (앞, 뒤) -->
+      <origin xyz="0.41 0 0.27"/>
+      <geometry><box size="0.02 0.6 0.05"/></geometry>
+      <material name="black"/>
+    </visual>
+    <visual>
+      <origin xyz="-0.41 0 0.27"/>
+      <geometry><box size="0.02 0.6 0.05"/></geometry>
+      <material name="black"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.32"/>
+      <geometry><box size="0.8 0.6 0.16"/></geometry>
+    </collision>
+  </link>
+
+  <!-- fl 조향 모듈: 차체 바닥에 매달려 세로축(z)으로 돈다. 조향축이 바퀴 중심을 지나므로 조향해도 바퀴 위치는 그대로 -->
+  <link name="steer_fl">
+    <inertial>
+      <origin xyz="0 0 -0.04"/>
+      <mass value="1.0"/>
+      <inertia ixx="0.0015" ixy="0" ixz="0" iyy="0.0015" iyz="0" izz="0.0012"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 -0.015"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+      <material name="gray"/>
+    </visual>
+    <visual>
+      <origin xyz="0 0.0425 -0.075"/>
+      <geometry><box size="0.05 0.015 0.12"/></geometry>
+      <material name="gray"/>
+    </visual>
+  </link>
+  <joint name="steer_fl_joint" type="revolute">
+    <parent link="base_link"/><child link="steer_fl"/>
+    <origin xyz="0.27 0.17 0.24"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.14159" upper="3.14159" effort="10" velocity="3"/>
+    <dynamics damping="0.1" friction="0.1"/>
+  </joint>
+
+  <link name="wheel_fl">
+    <inertial>
+      <mass value="2.0"/>
+      <inertia ixx="0.0056" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.0056"/>
+    </inertial>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+      <material name="black"/>
+    </visual>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.065"/></geometry>
+      <material name="yellow"/>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+    </collision>
+  </link>
+  <joint name="wheel_fl_joint" type="continuous">
+    <parent link="steer_fl"/><child link="wheel_fl"/>
+    <origin xyz="0 0 -0.14"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="16" velocity="10"/>
+    <dynamics damping="0.05" friction="0.1"/>
+  </joint>
+
+  <!-- fr 조향 모듈: 차체 바닥에 매달려 세로축(z)으로 돈다. 조향축이 바퀴 중심을 지나므로 조향해도 바퀴 위치는 그대로 -->
+  <link name="steer_fr">
+    <inertial>
+      <origin xyz="0 0 -0.04"/>
+      <mass value="1.0"/>
+      <inertia ixx="0.0015" ixy="0" ixz="0" iyy="0.0015" iyz="0" izz="0.0012"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 -0.015"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+      <material name="gray"/>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.0425 -0.075"/>
+      <geometry><box size="0.05 0.015 0.12"/></geometry>
+      <material name="gray"/>
+    </visual>
+  </link>
+  <joint name="steer_fr_joint" type="revolute">
+    <parent link="base_link"/><child link="steer_fr"/>
+    <origin xyz="0.27 -0.17 0.24"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.14159" upper="3.14159" effort="10" velocity="3"/>
+    <dynamics damping="0.1" friction="0.1"/>
+  </joint>
+
+  <link name="wheel_fr">
+    <inertial>
+      <mass value="2.0"/>
+      <inertia ixx="0.0056" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.0056"/>
+    </inertial>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+      <material name="black"/>
+    </visual>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.065"/></geometry>
+      <material name="yellow"/>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+    </collision>
+  </link>
+  <joint name="wheel_fr_joint" type="continuous">
+    <parent link="steer_fr"/><child link="wheel_fr"/>
+    <origin xyz="0 0 -0.14"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="16" velocity="10"/>
+    <dynamics damping="0.05" friction="0.1"/>
+  </joint>
+
+  <!-- rl 조향 모듈: 차체 바닥에 매달려 세로축(z)으로 돈다. 조향축이 바퀴 중심을 지나므로 조향해도 바퀴 위치는 그대로 -->
+  <link name="steer_rl">
+    <inertial>
+      <origin xyz="0 0 -0.04"/>
+      <mass value="1.0"/>
+      <inertia ixx="0.0015" ixy="0" ixz="0" iyy="0.0015" iyz="0" izz="0.0012"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 -0.015"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+      <material name="gray"/>
+    </visual>
+    <visual>
+      <origin xyz="0 0.0425 -0.075"/>
+      <geometry><box size="0.05 0.015 0.12"/></geometry>
+      <material name="gray"/>
+    </visual>
+  </link>
+  <joint name="steer_rl_joint" type="revolute">
+    <parent link="base_link"/><child link="steer_rl"/>
+    <origin xyz="-0.27 0.17 0.24"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.14159" upper="3.14159" effort="10" velocity="3"/>
+    <dynamics damping="0.1" friction="0.1"/>
+  </joint>
+
+  <link name="wheel_rl">
+    <inertial>
+      <mass value="2.0"/>
+      <inertia ixx="0.0056" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.0056"/>
+    </inertial>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+      <material name="black"/>
+    </visual>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.065"/></geometry>
+      <material name="yellow"/>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+    </collision>
+  </link>
+  <joint name="wheel_rl_joint" type="continuous">
+    <parent link="steer_rl"/><child link="wheel_rl"/>
+    <origin xyz="0 0 -0.14"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="16" velocity="10"/>
+    <dynamics damping="0.05" friction="0.1"/>
+  </joint>
+
+  <!-- rr 조향 모듈: 차체 바닥에 매달려 세로축(z)으로 돈다. 조향축이 바퀴 중심을 지나므로 조향해도 바퀴 위치는 그대로 -->
+  <link name="steer_rr">
+    <inertial>
+      <origin xyz="0 0 -0.04"/>
+      <mass value="1.0"/>
+      <inertia ixx="0.0015" ixy="0" ixz="0" iyy="0.0015" iyz="0" izz="0.0012"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 -0.015"/>
+      <geometry><cylinder radius="0.05" length="0.03"/></geometry>
+      <material name="gray"/>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.0425 -0.075"/>
+      <geometry><box size="0.05 0.015 0.12"/></geometry>
+      <material name="gray"/>
+    </visual>
+  </link>
+  <joint name="steer_rr_joint" type="revolute">
+    <parent link="base_link"/><child link="steer_rr"/>
+    <origin xyz="-0.27 -0.17 0.24"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.14159" upper="3.14159" effort="10" velocity="3"/>
+    <dynamics damping="0.1" friction="0.1"/>
+  </joint>
+
+  <link name="wheel_rr">
+    <inertial>
+      <mass value="2.0"/>
+      <inertia ixx="0.0056" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.0056"/>
+    </inertial>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+      <material name="black"/>
+    </visual>
+    <visual>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.05" length="0.065"/></geometry>
+      <material name="yellow"/>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.06"/></geometry>
+    </collision>
+  </link>
+  <joint name="wheel_rr_joint" type="continuous">
+    <parent link="steer_rr"/><child link="wheel_rr"/>
+    <origin xyz="0 0 -0.14"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="16" velocity="10"/>
+    <dynamics damping="0.05" friction="0.1"/>
+  </joint>
+
+  <!-- 로봇팔 장착부: 데크 위, 중심보다 0.15 m 앞. 팔의 베이스는 이 링크에 fixed 로 붙인다 -->
+  <link name="arm_mount">
+    <inertial>
+      <origin xyz="0 0 -0.005"/>
+      <mass value="0.5"/>
+      <inertia ixx="0.0017" ixy="0" ixz="0" iyy="0.0017" iyz="0" izz="0.0033"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 -0.005"/>
+      <geometry><box size="0.2 0.2 0.01"/></geometry>
+      <material name="gray"/>
+    </visual>
+  </link>
+  <joint name="arm_mount_joint" type="fixed">
+    <parent link="base_link"/><child link="arm_mount"/>
+    <origin xyz="0.15 0 0.41"/>
+  </joint>
+</robot>

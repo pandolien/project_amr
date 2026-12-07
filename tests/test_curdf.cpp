@@ -440,6 +440,49 @@ void testLidarSensor() {
     check(!LoadUrdfFromString(simul::String(base) + "<gazebo reference='a'><sensor type='ray'><pose>1 2 3</pose><ray/></sensor></gazebo></robot>", &r, &err), "short pose rejected");
 }
 
+// 예제 Data/Object/samples/amr.urdf, amr_arm.urdf: 4WS(4륜 독립 조향) AMR 과 그 위에 얹은 팔
+void testAmrSamples() {
+    const simul::String dir = simul::String(SIMUL_TEST_DATA_DIR) + "/Object/samples/";
+    Robot r;
+    simul::String err;
+    check(LoadUrdf(dir + "amr.urdf", &r, &err), ("amr sample loads: " + err).c_str());
+    check(r.links[static_cast<size_t>(r.root)].name == "base_link", "amr root is base_link");
+    const char* tags[4] = {"fl", "fr", "rl", "rr"};
+    const double wx[4] = {0.27, 0.27, -0.27, -0.27}, wy[4] = {0.17, -0.17, 0.17, -0.17};
+    // 조향 0: 바퀴 중심 (±0.27, ±0.17, 0.1) -> 반지름 0.1 이므로 z = 0 에 닿는다
+    simul::Array<dhMat> T = r.LinkTransforms(JointValues());
+    JointValues steer;
+    for (int i = 0; i < 4; ++i) {
+        const int js = r.FindJoint(simul::String("steer_") + tags[i] + "_joint");
+        const int jw = r.FindJoint(simul::String("wheel_") + tags[i] + "_joint");
+        const int lw = r.FindLink(simul::String("wheel_") + tags[i]);
+        check(js >= 0 && r.joints[static_cast<size_t>(js)].type == kJointRevolute, "steer joint is revolute");
+        check(jw >= 0 && r.joints[static_cast<size_t>(jw)].type == kJointContinuous, "wheel joint is continuous");
+        if (js < 0 || jw < 0 || lw < 0) continue;
+        const Joint& s = r.joints[static_cast<size_t>(js)];
+        check(nearly(s.axis.z, 1) && s.mimicJoint.empty(), "steer axis is vertical, independent");
+        check(r.links[static_cast<size_t>(r.JointParent(static_cast<size_t>(jw)))].name == simul::String("steer_") + tags[i], "wheel hangs on its steer module");
+        check(posIs(T[static_cast<size_t>(lw)], wx[i], wy[i], 0.1), "wheel position at zero steer");
+        steer[s.name] = static_cast<float>(tu::kPi / 2);
+    }
+    check(r.ActuatedJoints().size() == 8, "4WS: 4 steer + 4 drive joints, all independent");
+    // 조향 90도: 조향축이 바퀴 중심을 지나므로 바퀴 위치는 그대로, 바퀴 회전축(y)은 월드 -X 로 돈다
+    T = r.LinkTransforms(steer);
+    const dhMat& w = T[static_cast<size_t>(r.FindLink("wheel_fl"))];
+    check(posIs(w, 0.27, 0.17, 0.1), "steering keeps the wheel in place");
+    check(nearly(w.v[4], -1) && nearly(w.v[5], 0), "wheel axle turns to -X at 90 deg steer");
+    check(posIs(T[static_cast<size_t>(r.FindLink("arm_mount"))], 0.15, 0, 0.41), "arm mount on the deck");
+
+    Robot a;
+    check(LoadUrdf(dir + "amr_arm.urdf", &a, &err), ("amr_arm sample loads: " + err).c_str());
+    check(a.links[static_cast<size_t>(a.root)].name == "base_link", "amr_arm root is the AMR body");
+    check(a.ActuatedJoints().size() == 8 + 4, "amr_arm: 8 wheel-module joints + 4 arm joints");
+    T = a.LinkTransforms(JointValues());
+    // 팔 어깨는 장착부(0.41) + 팔 베이스 높이(0.1) 위
+    check(posIs(T[static_cast<size_t>(a.FindLink("shoulder"))], 0.15, 0, 0.51), "arm shoulder above mount");
+    check(posIs(T[static_cast<size_t>(a.FindLink("tool"))], 0.15 + 0.6 + 0.5, 0, 0.81), "tool at full reach");
+}
+
 int main() {
     testCameraSensor();
     testLidarSensor();
@@ -449,6 +492,7 @@ int main() {
     testRpyConvention();
     testErrors();
     testMeshes();
+    testAmrSamples();
     if (g_fail == 0) printf("test_curdf: all passed\n");
     return g_fail == 0 ? 0 : 1;
 }
