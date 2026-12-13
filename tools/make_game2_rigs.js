@@ -342,11 +342,19 @@ function assassinClips(S) {
   const legsGo = { root: [0, 0, 15], rootT: [0, 0, -0.1], LUpLeg: [-20, 4, 0], LLeg: [-60, 0, 0], RUpLeg: [60, -4, 0], RLeg: [-25, 0, 0], RFoot: [-15, 0, 0], LFoot: [20, 0, 0] };
   const legsLand = { root: [0, 0, 15], rootT: [0, 0, -0.27], LUpLeg: [-45, 4, 0], LLeg: [-10, 0, 0], LFoot: [45, 0, 0], RUpLeg: [78, -4, 0], RLeg: [-78, 0, 0], RFoot: [0, 0, 0] };
   const leanIn = { spine: [-18, 0, 0], head: [-8, 0, 0] };
-  c.DashAttack = { len: 0.8, keys: [[0, {}],
-    [0.12, { ...inW, ...legsGo, spine: [inW.spine[0] - 14, 0, inW.spine[2]] }],
-    [0.28, { ...outH, ...legsLand, spine: [outH.spine[0] - 18, 0, outH.spine[2]], head: leanIn.head }],
-    [0.5, { ...outH, ...legsLand, spine: [outH.spine[0] - 18, 0, outH.spine[2]], head: leanIn.head }],
-    [0.8, {}]] };
+  // 몸을 숙이고 두 걸음 빠르게 달려 들어가(앞으로 약 1.8 m) 마지막에 크게 내디디며 1타 베기, 그 자리에서 자세를 되찾음
+  //   (이 동작만 앞으로 가는 거리를 몸에 담았다. 게임에서 쓸 때는 rootT 의 앞쪽 이동을 빼고 캐릭터를 그만큼 옮기면 된다)
+  const dashLean = { spine: [-30, 0, 0], head: [-14, 0, 0], root: [0, 0, 0], LArm: [-30, 10, 0], LFore: [40, 0, 0], RArm: [10, -20, 0], RFore: [60, 0, 0], RHand: [-70, 0, 0] };
+  const stepR = { ...dashLean, rootT: [0, 0.35, -0.12], RUpLeg: [55, 0, 0], RLeg: [-35, 0, 0], RFoot: [0, 0, 0], LUpLeg: [-35, 0, 0], LLeg: [-60, 0, 0], LFoot: [20, 0, 0] };
+  const stepL = { ...dashLean, rootT: [0, 0.9, -0.08], LUpLeg: [55, 0, 0], LLeg: [-35, 0, 0], LFoot: [0, 0, 0], RUpLeg: [-35, 0, 0], RLeg: [-70, 0, 0], RFoot: [20, 0, 0], LArm: [30, 10, 0], RArm: [-20, -20, 0] };
+  const fwd = (pose, y) => ({ ...pose, rootT: [pose.rootT[0], y, pose.rootT[2]] });
+  const hit = { ...outH, ...legsLand, spine: [outH.spine[0] - 18, 0, outH.spine[2]], head: leanIn.head };
+  c.DashAttack = { len: 1.0, keys: [[0, {}],
+    [0.1, { ...dashLean, rootT: [0, 0.05, -0.1], LUpLeg: [10, 0, 0], RUpLeg: [-20, 0, 0], LLeg: [-40, 0, 0], RLeg: [-30, 0, 0] }],
+    [0.2, stepR], [0.3, stepL],
+    [0.38, fwd({ ...inW, ...legsGo, spine: [inW.spine[0] - 20, 0, inW.spine[2]] }, 1.35)],
+    [0.48, fwd(hit, 1.8)], [0.68, fwd(hit, 1.85)],
+    [1.0, { rootT: [0, 1.85, -0.04] }]] };
   // 강공격: 두 팔을 벌리고 한 바퀴 회전 베기
   const spinArms = { LArm: [80, 70, 0], LFore: [10, 0, 0], LHand: [-60, 0, 0], RArm: [80, -70, 0], RFore: [10, 0, 0], RHand: [-90, 0, 0], spine: [-12, 0, 0] };
   c.HeavyAttack = { len: 1.1, keys: [[0, {}], [0.25, plus(S, { rootT: [0, 0, -0.16], spine: [-20, 0, 35], LArm: [40, 40, 0], RArm: [40, -40, 0], LLeg: [-50, 0, 0], RLeg: [-50, 0, 0] })],
