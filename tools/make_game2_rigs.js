@@ -326,13 +326,14 @@ function assassinClips(S) {
   const c = locomotion(S, [1, 1]);
   // 공격 3 연타 (오른손 단검 하나, 왼손은 앞에서 막는 자세)
   const guard = { LArm: [40, -15, 0], LFore: [80, 0, 0], LHand: [0, 0, 0] };
-  //   1타: 오른쪽에서 왼쪽으로 가로 베기
-  const a1w = plus(S, { ...guard, spine: [0, 0, -30], RArm: [20, -50, 0], RFore: [-35, 0, 0], RHand: [0, 0, 0] });
-  const a1h = plus(S, { ...guard, spine: [-4, 0, 35], RArm: [55, 55, 0], RFore: [-45, 0, 0], RHand: [10, 0, 0], LUpLeg: [10, 0, 0] });
-  c.Attack1 = { len: 0.5, keys: [[0, {}], [0.12, a1w], [0.24, a1h], [0.32, a1h], [0.5, {}]] };
-  //   2타: 되돌아오며 왼쪽에서 오른쪽으로 손등 베기 (1타 끝 자세에서 시작)
-  const a2h = plus(S, { ...guard, spine: [-4, 0, -40], RArm: [60, -60, 0], RFore: [-50, 0, 0], RHand: [10, 0, 0], RUpLeg: [10, 0, 0] });
-  c.Attack2 = { len: 0.5, keys: [[0, {}], [0.1, a1h], [0.24, a2h], [0.32, a2h], [0.5, {}]] };
+  // 오른손 기준: 안쪽 = 몸 앞을 가로질러 왼쪽, 바깥쪽 = 오른쪽
+  const inW = plus(S, { ...guard, spine: [0, 0, 35], RArm: [45, 50, 0], RFore: [10, 0, 0], RHand: [-20, 0, 0] });   // 안쪽으로 당겨 모은 자세
+  const outH = plus(S, { ...guard, spine: [-4, 0, -40], RArm: [60, -60, 0], RFore: [-50, 0, 0], RHand: [10, 0, 0], RUpLeg: [10, 0, 0] });   // 바깥쪽 끝
+  const inH = plus(S, { ...guard, spine: [-4, 0, 38], RArm: [58, 55, 0], RFore: [-45, 0, 0], RHand: [10, 0, 0], LUpLeg: [10, 0, 0] });   // 안쪽 끝
+  //   1타: 안쪽에서 바깥쪽으로 베기 (팔을 몸 앞으로 모았다가 오른쪽으로 펼치며 벰)
+  c.Attack1 = { len: 0.5, keys: [[0, {}], [0.12, inW], [0.24, outH], [0.32, outH], [0.5, {}]] };
+  //   2타: 바깥쪽에서 안쪽으로 되돌려 베기 (1타 끝 자세에서 시작)
+  c.Attack2 = { len: 0.5, keys: [[0, {}], [0.1, outH], [0.24, inH], [0.32, inH], [0.5, {}]] };
   //   3타: 한 걸음 내디디며 힘껏 찌르기 (마무리)
   const a3w = plus(S, { ...guard, spine: [0, 0, -25], RArm: [-30, 0, 0], RFore: [45, 0, 0], RHand: [-20, 0, 0], rootT: [0, 0, 0.02] });
   const a3h = plus(S, { ...guard, spine: [-22, 0, 20], head: [-10, 0, 0], RArm: [70, 8, 0], RFore: [-60, 0, 0], RHand: [-35, 0, 0],
