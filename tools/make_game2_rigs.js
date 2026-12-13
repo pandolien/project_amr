@@ -1,0 +1,467 @@
+#!/usr/bin/env node
+// game2 캐릭터 3종(암살자, 창병, 궁수)을 '마디 인형'으로 만들고 동작을 붙인다.
+//   몸을 14 마디로 나눈다 (군인 마디 인형 human_anim.txt 와 같은 순서):
+//     hips(몸통) head LArm LFore LHand RArm RFore RHand LUpLeg LLeg LFoot RUpLeg RLeg RFoot  (+ 궁수는 15 번째 마디 GreatBow)
+//   동작 9종: Idle Walk Run Attack Dodge DashAttack Roll RollAttack HeavyAttack
+// 출력 (Data/Object/game2/chars/):
+//   <이름>_rig.glb            마디가 부모-자식으로 이어진 모델 + glTF 동작 9개 (웹 three.js AnimationMixer 로 바로 재생)
+//   <이름>_parts/pN.glb        엔진(Qt)용 마디 모델 (서 있는 자세 그대로의 위치)
+//   <이름>_parts/<이름>_anim.txt  엔진용 동작 표 (human_anim.txt 와 같은 형식: 프레임마다 마디별 이동 3 + 회전 사원수 4, GLB 좌표)
+// 좌표: 만들 때는 엔진 좌표(x 오른쪽, y 앞, z 위). GLB 로 쓸 때 (x, z, -y) 로 바꾼다 → GLB 에서 위 +Y, 앞 -Z. 발바닥이 0.
+// 관절 각도 [x, y, z] (도, 엔진 축): 팔·다리 x+ = 앞으로 들기, 아래팔 x+ = 팔꿈치 굽히기, 종아리 x- = 무릎 굽히기,
+//   몸통(spine) x- = 앞으로 숙이기, z+ = 왼쪽으로 비틀기. 왼팔 y+ / 오른팔 y- = 바깥으로 벌리기.
+// 사용: node tools/make_game2_rigs.js [출력폴더]
+const fs = require('fs');
+const path = require('path');
+const { Mesh } = require('./make_game2_characters.js');
+const outDir = process.argv[2] || path.join(__dirname, '..', 'Data', 'Object', 'game2', 'chars');
+
+// ---------------------------------------------------------------- 사원수 / 자세 계산 (엔진 좌표)
+const D2R = Math.PI / 180;
+const qAxis = (ax, a) => { const s = Math.sin(a / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(a / 2)]; };
+const qMul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const qInv = (q) => [-q[0], -q[1], -q[2], q[3]];
+const qRot = (q, v) => { const p = qMul(qMul(q, [v[0], v[1], v[2], 0]), qInv(q)); return [p[0], p[1], p[2]]; };
+const qEuler = (e) => qMul(qAxis([0, 0, 1], e[2] * D2R), qMul(qAxis([0, 1, 0], e[1] * D2R), qAxis([1, 0, 0], e[0] * D2R)));   // x 먼저, 그다음 y, z
+const qNorm = (q) => { const n = Math.hypot(...q) || 1; return q.map((v) => v / n); };
+const qSlerpN = (a, b, u) => { const d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3], s = d < 0 ? -1 : 1; return qNorm(a.map((v, k) => v + (b[k] * s - v) * u)); };
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const tMul = (A, B) => ({ t: add(A.t, qRot(A.q, B.t)), q: qMul(A.q, B.q) });   // 자세 곱 (부모 * 자식)
+const tInv = (A) => { const qi = qInv(A.q); const t = qRot(qi, A.t); return { t: [-t[0], -t[1], -t[2]], q: qi }; };
+// 엔진 좌표 -> GLB 좌표 (x, z, -y): 점과 사원수 모두
+const gV = (v) => [v[0], v[2], -v[1]];
+const gQ = (q) => [q[0], q[2], -q[1], q[3]];
+
+// ---------------------------------------------------------------- 뼈대 (서 있는 자세에서 부모 기준 위치)
+const J = ['hips', 'head', 'LArm', 'LFore', 'LHand', 'RArm', 'RFore', 'RHand', 'LUpLeg', 'LLeg', 'LFoot', 'RUpLeg', 'RLeg', 'RFoot'];
+const PARENT = { head: 'hips', LArm: 'hips', LFore: 'LArm', LHand: 'LFore', RArm: 'hips', RFore: 'RArm', RHand: 'RFore', LUpLeg: 'hips', LLeg: 'LUpLeg', LFoot: 'LLeg', RUpLeg: 'hips', RLeg: 'RUpLeg', RFoot: 'RLeg', GreatBow: 'hips' };
+const HIP_Z = 0.95;
+const OFF = {
+  hips: [0, 0, HIP_Z], head: [0, 0, 0.53],
+  LArm: [-0.22, 0, 0.45], LFore: [0, 0, -0.27], LHand: [0, 0, -0.25],
+  RArm: [0.22, 0, 0.45], RFore: [0, 0, -0.27], RHand: [0, 0, -0.25],
+  LUpLeg: [-0.1, 0, -0.03], LLeg: [0, 0, -0.42], LFoot: [0, 0, -0.42],
+  RUpLeg: [0.1, 0, -0.03], RLeg: [0, 0, -0.42], RFoot: [0, 0, -0.42],
+  GreatBow: [0, 0, 0],
+};
+
+// ---------------------------------------------------------------- 공통 몸 (마디마다 관절이 원점)
+function body(C) {   // C: 색. 마디 이름 -> Mesh
+  const P = {}; J.forEach((j) => { P[j] = new Mesh(); });
+  // 몸통: 골반(원점)에서 어깨까지
+  P.hips.frustum(0, 0, C.waistR || 0.17, C.chestR || 0.21, -0.08, 0.47, C.torso, 10, C.torsoSy || 0.68);
+  P.hips.frustum(0, 0, (C.waistR || 0.17) + 0.012, (C.waistR || 0.17) + 0.012, -0.03, 0.04, C.belt, 10, (C.torsoSy || 0.68) + 0.05);
+  P.hips.frustum(0, 0, 0.1, 0.09, 0.44, 0.55, C.neck || C.skin, 8);   // 목
+  // 머리 (목 관절이 원점)
+  P.head.ball(0, 0.035, 0.12, 0.1, C.skin);
+  // 팔
+  for (const s of ['L', 'R']) {
+    P[s + 'Arm'].limb([0, 0, 0], [0, 0, -0.27], 0.06, C.sleeve);
+    P[s + 'Arm'].ball(0, 0, 0, 0.068, C.sleeve);
+    P[s + 'Fore'].limb([0, 0, 0], [0, 0, -0.23], 0.052, C.fore || C.sleeve);
+    P[s + 'Fore'].frustum(0, 0, 0.058, 0.062, -0.24, -0.15, C.glove, 8);   // 팔목 보호대
+    P[s + 'Hand'].ball(0, 0, -0.05, 0.05, C.glove);
+    // 다리
+    P[s + 'UpLeg'].limb([0, 0, 0], [0, 0, -0.42], C.thighR || 0.078, C.legs);
+    P[s + 'UpLeg'].ball(0, 0, 0, (C.thighR || 0.078) + 0.005, C.legs);
+    P[s + 'Leg'].limb([0, 0, 0], [0, 0, -0.38], 0.066, C.legs2 || C.legs);
+    P[s + 'Foot'].box(-0.058, -0.075, -0.08, 0.058, 0.16, 0.2, C.boot);   // 장화 (발목 위까지)
+  }
+  return P;
+}
+const X = (m, s) => (s === 'L' ? -m : m);   // 왼쪽은 x 를 뒤집는다
+
+// ---------------------------------------------------------------- 암살자
+function assassinParts() {
+  const C = { torso: 0x3b3350, sleeve: 0x3b3350, fore: 0x2a2c35, belt: 0x3a2618, skin: 0xc99a78, neck: 0x8e1b1b, glove: 0x5a3a28, legs: 0x2a2c35, boot: 0x5a3a28, waistR: 0.16, chestR: 0.2, torsoSy: 0.65 };
+  const P = body(C), CLOTH = 0x2a2c35, STEEL = 0xd5d9e0, LEATHER = 0x5a3a28, SCARF = 0x8e1b1b, EYE = 0xf2c94c;
+  const h = P.hips;
+  h.box(0.1, 0.08, -0.09, 0.18, 0.15, 0.02, LEATHER); h.box(-0.18, 0.08, -0.09, -0.1, 0.15, 0.02, LEATHER);   // 주머니
+  h.box(-0.03, 0.1, -0.05, 0.03, 0.14, 0.05, STEEL);   // 버클
+  // 망토 (어깨에서 무릎 위까지)
+  h.quad([-0.24, -0.12, 0.47], [0.24, -0.12, 0.47], [0.32, -0.28, -0.4], [-0.32, -0.28, -0.4], CLOTH);
+  h.quad([-0.24, -0.12, 0.47], [-0.32, -0.28, -0.4], [-0.28, 0.0, -0.3], [-0.22, 0.02, 0.43], CLOTH);
+  h.quad([0.24, -0.12, 0.47], [0.22, 0.02, 0.43], [0.28, 0.0, -0.3], [0.32, -0.28, -0.4], CLOTH);
+  // 목도리 꼬리
+  h.quad([-0.05, -0.1, 0.51], [0.05, -0.1, 0.51], [0.12, -0.42, 0.23], [0.02, -0.44, 0.25], SCARF);
+  // 등 뒤 투척 단검 셋
+  for (let k = -1; k <= 1; k++) h.box(0.06 * k - 0.012, -0.2, 0.1 + 0.02 * k, 0.06 * k + 0.012, -0.18, 0.37 + 0.02 * k, STEEL);
+  // 머리: 가리개, 빛나는 눈, 둥근 두건
+  const H = P.head;
+  H.frustum(0, 0.05, 0.105, 0.1, 0.02, 0.11, CLOTH, 10, 0.95);
+  H.box(-0.06, 0.122, 0.135, -0.02, 0.135, 0.155, EYE); H.box(0.02, 0.122, 0.135, 0.06, 0.135, 0.155, EYE);
+  H.ball(0, -0.04, 0.15, 0.145, CLOTH);
+  H.quad([-0.12, -0.1, 0.12], [0.12, -0.1, 0.12], [0.16, -0.2, -0.1], [-0.16, -0.2, -0.1], CLOTH);
+  // 단검: 오른손은 앞으로(+y), 왼손은 거꾸로 쥠(-y)
+  for (const s of ['L', 'R']) {
+    const m = P[s + 'Hand'], d = s === 'R' ? 1 : -1;
+    m.box(-0.015, -0.03, -0.075, 0.015, 0.03, -0.045, LEATHER);   // 손잡이
+    m.box(-0.03, d * 0.03 - 0.008, -0.075, 0.03, d * 0.03 + 0.008, -0.045, STEEL);   // 날밑
+    const y0 = d * 0.04, y1 = d * 0.27;
+    m.quad([-0.018, y0, -0.06], [0.018, y0, -0.06], [0.002, y1, -0.06], [-0.002, y1, -0.06], STEEL);
+    m.quad([0, y0, -0.06 - 0.008], [0, y0, -0.06 + 0.008], [0, y1, -0.06], [0, y1, -0.06], STEEL);
+  }
+  return P;
+}
+const ASSASSIN_STANCE = {   // 낮게 웅크린 자세, 두 단검을 앞으로
+  spine: [-8, 0, 0], head: [6, 0, 0],
+  LArm: [25, 12, 0], LFore: [70, 0, 0], LHand: [-20, 0, 0],
+  RArm: [30, -10, 0], RFore: [65, 0, 0], RHand: [-70, 0, 0],
+  LUpLeg: [12, 4, 0], LLeg: [-22, 0, 0], LFoot: [10, 0, 0],
+  RUpLeg: [-4, -4, 0], RLeg: [-18, 0, 0], RFoot: [16, 0, 0],
+  rootT: [0, 0, -0.04],
+};
+
+// ---------------------------------------------------------------- 창병
+function spearmanParts() {
+  const C = { torso: 0x7d838c, sleeve: 0x7d838c, belt: 0x3a2618, skin: 0xc99a78, neck: 0x7d838c, glove: 0x5a3a28, legs: 0x7d838c, boot: 0x5a3a28, waistR: 0.2, chestR: 0.25, torsoSy: 0.7, thighR: 0.088 };
+  const P = body(C), TABARD = 0x24508f, TRIM = 0xd4a93a, STEEL = 0xc8ccd4, WOOD = 0x8a6238, SHIELD = 0x8f2a2a;
+  const h = P.hips;
+  // 겉옷 (앞뒤 천, 무릎 위까지) + 금색 테두리
+  h.quad([-0.17, 0.155, 0.45], [0.17, 0.155, 0.45], [0.19, 0.175, -0.38], [-0.19, 0.175, -0.38], TABARD);
+  h.quad([0.17, -0.155, 0.45], [-0.17, -0.155, 0.45], [-0.19, -0.175, -0.38], [0.19, -0.175, -0.38], TABARD);
+  h.quad([-0.19, 0.177, -0.33], [0.19, 0.177, -0.33], [0.19, 0.177, -0.38], [-0.19, 0.177, -0.38], TRIM);
+  h.quad([-0.03, 0.178, 0.35], [0.03, 0.178, 0.35], [0.03, 0.178, -0.05], [-0.03, 0.178, -0.05], TRIM);
+  // 어깨 보호대, 정강이 보호대
+  P.LArm.ball(0, 0, 0.01, 0.1, STEEL); P.RArm.ball(0, 0, 0.01, 0.1, STEEL);
+  P.LLeg.box(-0.05, 0.05, -0.36, 0.05, 0.1, -0.06, STEEL); P.RLeg.box(-0.05, 0.05, -0.36, 0.05, 0.1, -0.06, STEEL);
+  // 머리: 눈, 케틀 투구, 목 사슬
+  const H = P.head;
+  H.box(-0.05, 0.12, 0.13, -0.02, 0.13, 0.15, 0x222222); H.box(0.02, 0.12, 0.13, 0.05, 0.13, 0.15, 0x222222);
+  H.ball(0, 0, 0.18, 0.12, STEEL);
+  H.frustum(0, 0, 0.2, 0.2, 0.15, 0.17, STEEL, 14); H.frustum(0, 0, 0.215, 0.215, 0.155, 0.165, TRIM, 14);
+  // 작은 원형 방패: 왼쪽 아래팔 바깥에 붙임
+  { const cx = -0.08, cz = -0.13, R = 0.26, n = 14;
+    for (let i = 0; i < n; i++) { const a0 = 2 * Math.PI * i / n, a1 = 2 * Math.PI * (i + 1) / n;
+      P.LFore.tri([cx - 0.04, 0, cz], [cx, R * Math.cos(a0), cz + R * Math.sin(a0)], [cx, R * Math.cos(a1), cz + R * Math.sin(a1)], SHIELD);
+      P.LFore.tri([cx, R * Math.cos(a0), cz + R * Math.sin(a0)], [cx + 0.01, R * Math.cos(a1), cz + R * Math.sin(a1)], [cx + 0.01, R * Math.cos(a0), cz + R * Math.sin(a0)], TRIM); }
+    P.LFore.ball(cx - 0.04, 0, cz, 0.05, STEEL); }
+  // 창: 오른손에 쥠. 손 +y 쪽으로 2.0 m, 뒤로 0.6 m
+  const m = P.RHand, gz = -0.06;
+  m.limb([0, -0.6, gz], [0, 2.0, gz], 0.025, WOOD, 6);
+  m.quad([-0.05, 2.0, gz], [0.05, 2.0, gz], [0, 2.35, gz], [0, 2.35, gz], STEEL);
+  m.quad([0.05, 2.0, gz], [-0.05, 2.0, gz], [0, 2.35, gz], [0, 2.35, gz], STEEL);
+  m.quad([0, 2.0, gz - 0.04], [0, 2.0, gz + 0.04], [0, 2.35, gz], [0, 2.35, gz], STEEL);
+  m.frustum(0, 1.98, 0.035, 0.035, gz - 0.02, gz + 0.02, TRIM, 6);
+  m.quad([0, 1.93, gz], [0, 1.95, gz], [0.01, 1.91, gz - 0.14], [0.01, 1.87, gz - 0.12], 0xa82020);
+  return P;
+}
+const SPEARMAN_STANCE = {   // 창을 오른쪽 허리에서 앞으로 겨누고, 방패를 앞에
+  spine: [-4, 0, 8], head: [0, 0, -8],
+  LArm: [40, -10, 0], LFore: [60, 0, 0], LHand: [0, 0, 0],
+  RArm: [12, -8, 0], RFore: [62, 0, 0], RHand: [-76, 0, 4],
+  LUpLeg: [18, 6, 0], LLeg: [-12, 0, 0], LFoot: [-6, 0, 0],
+  RUpLeg: [-14, -6, 0], RLeg: [-8, 0, 0], RFoot: [20, 0, 0],
+};
+
+// ---------------------------------------------------------------- 궁수
+function archerParts() {
+  const C = { torso: 0x6b4628, sleeve: 0x4f6b34, belt: 0x3a2618, skin: 0xc99a78, glove: 0x6b4628, legs: 0x5b5148, boot: 0x6b4628, waistR: 0.17, chestR: 0.21, torsoSy: 0.7 };
+  const P = body(C), CLOAK = 0x2f4a26, DARK = 0x3a2618, LEATHER = 0x6b4628, BOW = 0x7a5530, STRING = 0xe8e0c8, FEATHER = 0xd8d2c0, RED = 0xa82020, STEEL = 0xc8ccd4;
+  const h = P.hips;
+  h.box(-0.03, 0.13, -0.03, 0.03, 0.17, 0.03, 0xd4a93a);   // 버클
+  // 짧은 망토 + 어깨 덮개
+  h.quad([0.22, -0.14, 0.49], [-0.22, -0.14, 0.49], [-0.28, -0.26, -0.2], [0.28, -0.26, -0.2], CLOAK);
+  h.quad([0.22, -0.14, 0.49], [0.28, -0.26, -0.2], [0.25, 0.0, -0.1], [0.22, 0.02, 0.47], CLOAK);
+  h.quad([-0.22, -0.14, 0.49], [-0.22, 0.02, 0.47], [-0.25, 0.0, -0.1], [-0.28, -0.26, -0.2], CLOAK);
+  h.frustum(0, 0, 0.2, 0.13, 0.43, 0.53, CLOAK, 10);
+  // 등 화살통 (특대궁 화살)
+  { const q0 = [-0.12, -0.3, 0.0], q1 = [0.14, -0.28, 0.55];
+    h.limb(q0, q1, 0.07, LEATHER, 8);
+    for (let k = 0; k < 5; k++) { const ox = 0.035 * Math.cos(k * 1.3), oy = 0.035 * Math.sin(k * 1.3);
+      const a = [q1[0] + ox, q1[1] + oy, q1[2]], b = [q1[0] + ox + 0.06, q1[1] + oy, q1[2] + 0.14];
+      h.limb(a, b, 0.008, BOW, 4);
+      h.quad([b[0] - 0.05, b[1], b[2] - 0.1], b, [b[0] + 0.01, b[1] + 0.02, b[2] + 0.02], [b[0] - 0.04, b[1] + 0.02, b[2] - 0.08], k % 2 ? FEATHER : RED); } }
+  h.limb([0.2, 0.12, 0.47], [-0.22, -0.16, 0.03], 0.02, DARK, 6);   // 활 멜빵
+  // 머리: 눈, 펠트 모자, 깃털
+  const H = P.head;
+  H.box(-0.05, 0.12, 0.13, -0.02, 0.13, 0.15, 0x222222); H.box(0.02, 0.12, 0.13, 0.05, 0.13, 0.15, 0x222222);
+  H.frustum(0, 0.01, 0.2, 0.2, 0.185, 0.2, CLOAK, 14);
+  H.ball(0, 0, 0.22, 0.11, CLOAK);
+  H.frustum(0, 0, 0.112, 0.112, 0.2, 0.23, DARK, 12);
+  H.quad([0.1, -0.02, 0.22], [0.11, -0.03, 0.24], [0.2, -0.2, 0.38], [0.18, -0.2, 0.36], RED);
+  // 연발 석궁: 오른손, 손 +y 쪽을 향함
+  { const m = P.RHand, z = -0.04;
+    m.box(-0.035, -0.16, z - 0.06, 0.035, 0.5, z, BOW);
+    m.box(-0.03, -0.16, z - 0.16, 0.03, -0.04, z - 0.05, BOW);
+    m.box(-0.045, 0.07, z, 0.045, 0.38, z + 0.12, DARK);
+    m.box(-0.05, 0.06, z + 0.12, 0.05, 0.39, z + 0.135, STEEL);
+    for (let k = 0; k < 3; k++) m.box(-0.006, 0.12 + 0.09 * k, z + 0.135, 0.006, 0.18 + 0.09 * k, z + 0.15, RED);
+    m.limb([0, 0.24, z + 0.14], [0, 0.02, z + 0.26], 0.012, STEEL, 6);
+    const tipL = [-0.3, 0.4, z - 0.02], tipR = [0.3, 0.4, z - 0.02], mid = [0, 0.48, z - 0.02];
+    m.limb(mid, [-0.15, 0.46, z - 0.02], 0.016, STEEL, 6); m.limb([-0.15, 0.46, z - 0.02], tipL, 0.013, STEEL, 6);
+    m.limb(mid, [0.15, 0.46, z - 0.02], 0.016, STEEL, 6); m.limb([0.15, 0.46, z - 0.02], tipR, 0.013, STEEL, 6);
+    m.limb(tipL, [0, 0.22, z + 0.01], 0.005, STRING, 4); m.limb(tipR, [0, 0.22, z + 0.01], 0.005, STRING, 4);
+    m.limb([0, 0.22, z + 0.02], [0, 0.58, z + 0.02], 0.008, BOW, 4);
+    m.quad([-0.012, 0.58, z + 0.02], [0.012, 0.58, z + 0.02], [0, 0.63, z + 0.02], [0, 0.63, z + 0.02], STEEL); }
+  // 특대궁 (15 번째 마디): 손잡이가 원점, 긴 축이 z, 끝과 시위는 +y 쪽(쏘는 사람 쪽)
+  { const m = new Mesh(), N = 12, Hh = 1.2, bp = (t) => [0, 0.17 * t * t, Hh * t];
+    for (let i = 0; i < N; i++) { const t0 = -1 + 2 * i / N, t1 = -1 + 2 * (i + 1) / N; m.limb(bp(t0), bp(t1), 0.03 - 0.012 * Math.abs((t0 + t1) / 2), BOW, 6); }
+    m.limb([0, 0, -0.1], [0, 0, 0.1], 0.04, DARK, 6);
+    m.limb(bp(-1), bp(1), 0.006, STRING, 4);
+    m.ball(...bp(1), 0.03, STEEL); m.ball(...bp(-1), 0.03, STEEL);
+    P.GreatBow = m; }
+  return P;
+}
+const ARCHER_STANCE = {   // 석궁을 오른쪽 허리에서 앞으로, 왼손은 편하게
+  spine: [-2, 0, 0], head: [0, 0, 0],
+  LArm: [6, 10, 0], LFore: [18, 0, 0], LHand: [0, 0, 0],
+  RArm: [14, -8, 0], RFore: [70, 0, 0], RHand: [-80, 0, 0],
+  LUpLeg: [6, 4, 0], LLeg: [-6, 0, 0], LFoot: [0, 0, 0],
+  RUpLeg: [-4, -4, 0], RLeg: [-6, 0, 0], RFoot: [4, 0, 0],
+  bow: 0,
+};
+// 특대궁 위치: 등(bow=0) / 왼손(bow=1)
+const BOW_BACK = { t: [0.02, -0.5, 0.17], q: qAxis([0, 1, 0], 0.45) };
+const BOW_IN_HAND = { t: [0, 0, -0.06], q: [0, Math.SQRT1_2, Math.SQRT1_2, 0] };   // 손 기준: 긴 축 -> 손 +y, 시위 쪽 -> 손 +z
+
+// ---------------------------------------------------------------- 동작 정의
+// 키 = [시각(초), {관절: [x,y,z], root: [x,y,z], rootT: [x,y,z], spine: [...], bow: 0~1}]. 키에 없는 관절은 자세(stance) 값.
+const lerp = (a, b, u) => a + (b - a) * u;
+const ease = (u) => u * u * (3 - 2 * u);
+const CH = ['root', 'rootT', 'spine', ...J.slice(1), 'bow'];
+function fullPose(stance, key) {
+  const p = {};
+  for (const c of CH) p[c] = key[c] !== undefined ? key[c] : (stance[c] !== undefined ? stance[c] : (c === 'bow' ? 0 : [0, 0, 0]));
+  return p;
+}
+function samplePose(clip, stance, t) {
+  const K = clip.keys;
+  let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
+  const a = fullPose(stance, K[i][1]), b = fullPose(stance, K[i + 1][1]);
+  const span = K[i + 1][0] - K[i][0], u = span > 0 ? ease(Math.min(1, Math.max(0, (t - K[i][0]) / span))) : 0;
+  const p = {};
+  for (const c of CH) p[c] = Array.isArray(a[c]) ? a[c].map((v, k) => lerp(v, b[c][k], u)) : lerp(a[c], b[c], u);
+  return p;
+}
+// 더하기 키: 자세 + 차이
+const plus = (stance, d) => { const o = {}; for (const k of Object.keys(d)) { const s = stance[k] !== undefined ? stance[k] : [0, 0, 0]; o[k] = Array.isArray(d[k]) ? d[k].map((v, i) => s[i] + v) : d[k]; } return o; };
+
+function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 크기는 무기에 따라: [왼팔, 오른팔])
+  const [aL, aR] = armSwing;
+  const idle = { len: 1.6, loop: true, keys: [
+    [0, {}], [0.8, plus(S, { spine: [-2, 0, 0], LArm: [3 * aL, 0, 0], RArm: [3 * aR, 0, 0], head: [2, 0, 0], rootT: [0, 0, -0.012] })], [1.6, {}]] };
+  const step = (sgn, A, knee, armA, lean, bob, elbow) => plus(S, {
+    spine: [-lean, 0, 4 * sgn], LUpLeg: [A * sgn, 0, 0], RUpLeg: [-A * sgn, 0, 0],
+    LLeg: [sgn < 0 ? -knee : -8, 0, 0], RLeg: [sgn > 0 ? -knee : -8, 0, 0],
+    LFoot: [sgn > 0 ? 10 : -10, 0, 0], RFoot: [sgn < 0 ? 10 : -10, 0, 0],
+    LArm: [-armA * sgn * aL, 0, 0], RArm: [armA * sgn * aR, 0, 0], LFore: [elbow * aL, 0, 0], RFore: [elbow * aR, 0, 0], rootT: [0, 0, bob] });
+  const pass = (sgn, knee, lean, bob) => plus(S, { spine: [-lean, 0, 0], LLeg: [sgn > 0 ? -knee : -5, 0, 0], RLeg: [sgn < 0 ? -knee : -5, 0, 0], LUpLeg: [sgn > 0 ? 15 : 0, 0, 0], RUpLeg: [sgn < 0 ? 15 : 0, 0, 0], rootT: [0, 0, bob] });
+  const walk = { len: 1.0, loop: true, keys: [
+    [0, step(1, 24, 12, 18, 3, -0.03, 6)], [0.25, pass(1, 40, 3, 0.0)], [0.5, step(-1, 24, 12, 18, 3, -0.03, 6)], [0.75, pass(-1, 40, 3, 0.0)], [1.0, step(1, 24, 12, 18, 3, -0.03, 6)]] };
+  const run = { len: 0.7, loop: true, keys: [
+    [0, step(1, 42, 30, 40, 14, -0.06, 50)], [0.175, pass(1, 95, 14, 0.03)], [0.35, step(-1, 42, 30, 40, 14, -0.06, 50)], [0.525, pass(-1, 95, 14, 0.03)], [0.7, step(1, 42, 30, 40, 14, -0.06, 50)]] };
+  return { Idle: idle, Walk: walk, Run: run };
+}
+// 회피: 몸을 낮추며 옆(왼쪽)으로 비키는 한 걸음 (실제 이동은 게임이 한다)
+function dodge(S) {
+  return { len: 0.55, keys: [
+    [0, {}],
+    [0.12, plus(S, { rootT: [-0.05, 0, -0.18], root: [0, 18, 0], spine: [-14, 0, 10], LUpLeg: [10, 30, 0], RUpLeg: [10, -12, 0], LLeg: [-60, 0, 0], RLeg: [-50, 0, 0], LArm: [10, 25, 0], RArm: [10, -25, 0] })],
+    [0.32, plus(S, { rootT: [-0.05, 0, -0.14], root: [0, 12, 0], spine: [-10, 0, 8], LUpLeg: [6, 18, 0], RUpLeg: [6, -20, 0], LLeg: [-40, 0, 0], RLeg: [-30, 0, 0] })],
+    [0.55, {}]] };
+}
+// 구르기: 몸을 말고 앞으로 한 바퀴 (root x 가 -360)
+const TUCK = { spine: [-30, 0, 0], head: [30, 0, 0], LUpLeg: [110, 0, 0], RUpLeg: [110, 0, 0], LLeg: [-130, 0, 0], RLeg: [-130, 0, 0], LFoot: [20, 0, 0], RFoot: [20, 0, 0], LArm: [60, 20, 0], RArm: [60, -20, 0], LFore: [100, 0, 0], RFore: [100, 0, 0] };
+function rollKeys(S, t0, endPose) {
+  return [
+    [t0 + 0, {}],
+    [t0 + 0.1, plus(S, { rootT: [0, 0, -0.3], root: [-40, 0, 0], ...addTo(S, { spine: [-30, 0, 0], LUpLeg: [60, 0, 0], RUpLeg: [60, 0, 0], LLeg: [-80, 0, 0], RLeg: [-80, 0, 0] }) })],
+    [t0 + 0.25, { ...TUCK, rootT: [0, 0, -0.42], root: [-170, 0, 0] }],
+    [t0 + 0.4, { ...TUCK, rootT: [0, 0, -0.42], root: [-300, 0, 0] }],
+    [t0 + 0.55, endPose ? { ...endPose, root: [-360, 0, 0] } : plus(S, { rootT: [0, 0, -0.12], root: [-360, 0, 0], spine: [-12, 0, 0], LLeg: [-40, 0, 0], RLeg: [-40, 0, 0], LUpLeg: [30, 0, 0], RUpLeg: [10, 0, 0] })],
+  ];
+}
+function addTo(S, d) { const o = {}; for (const k of Object.keys(d)) o[k] = d[k]; return o; }   // (절대값 그대로)
+function roll(S) {
+  const k = rollKeys(S, 0); k.push([0.75, { root: [-360, 0, 0] }]);
+  return { len: 0.75, keys: k };
+}
+// 구르기 공격: 구른 뒤 일어나며 그대로 공격 (캐릭터별 공격 자세를 이어 붙임)
+function rollAttack(S, strikeKeys, len) {
+  const k = rollKeys(S, 0, { ...strikeKeys[0][1] });
+  for (const [t, p] of strikeKeys) k.push([0.55 + t, { ...p, root: [-360, 0, 0] }]);
+  return { len: 0.55 + len, keys: k };
+}
+
+// ---- 캐릭터별 공격
+function assassinClips(S) {
+  const c = locomotion(S, [0.5, 0.5]);
+  // 공격: 오른손 가로 베기 -> 왼손 찌르기 (2 연타)
+  const slashWind = plus(S, { spine: [0, 0, 30], RArm: [55, -55, 0], RFore: [40, 0, 0], RHand: [-80, 0, -30] });
+  const slashEnd = plus(S, { spine: [-6, 0, -35], RArm: [80, 40, 0], RFore: [10, 0, 0], RHand: [-80, 0, 20], LArm: [20, 15, 0] });
+  const stab = plus(S, { spine: [-10, 0, 25], LArm: [80, -10, 0], LFore: [5, 0, 0], LHand: [-15, 0, 0], RArm: [20, -20, 0], LUpLeg: [30, 4, 0], LLeg: [-30, 0, 0] });
+  c.Attack = { len: 0.7, keys: [[0, {}], [0.1, slashWind], [0.22, slashEnd], [0.36, plus(S, { spine: [0, 0, -10] })], [0.48, stab], [0.7, {}]] };
+  // 대시 공격: 낮게 뛰어들며 두 단검으로 찌르기
+  const lunge = plus(S, { rootT: [0, 0, -0.18], spine: [-28, 0, 0], head: [-14, 0, 0], LUpLeg: [60, 4, 0], LLeg: [-70, 0, 0], RUpLeg: [-30, -4, 0], RLeg: [-20, 0, 0], RFoot: [30, 0, 0],
+    LArm: [100, -10, 0], LFore: [0, 0, 0], LHand: [-30, 0, 0], RArm: [100, 10, 0], RFore: [0, 0, 0], RHand: [-90, 0, 0] });
+  c.DashAttack = { len: 0.8, keys: [[0, {}], [0.15, plus(S, { rootT: [0, 0, -0.1], spine: [-20, 0, 0], LArm: [-20, 30, 0], RArm: [-20, -30, 0], LFore: [20, 0, 0], RFore: [20, 0, 0] })], [0.32, lunge], [0.55, lunge], [0.8, {}]] };
+  // 강공격: 두 팔을 벌리고 한 바퀴 회전 베기
+  const spinArms = { LArm: [80, 70, 0], LFore: [10, 0, 0], LHand: [-60, 0, 0], RArm: [80, -70, 0], RFore: [10, 0, 0], RHand: [-90, 0, 0], spine: [-12, 0, 0] };
+  c.HeavyAttack = { len: 1.1, keys: [[0, {}], [0.25, plus(S, { rootT: [0, 0, -0.16], spine: [-20, 0, 35], LArm: [40, 40, 0], RArm: [40, -40, 0], LLeg: [-50, 0, 0], RLeg: [-50, 0, 0] })],
+    [0.45, plus(S, { ...spinArms, root: [0, 0, -180], rootT: [0, 0, 0.05] })], [0.65, plus(S, { ...spinArms, root: [0, 0, -360], rootT: [0, 0, -0.05] })], [0.85, plus(S, { root: [0, 0, -360], spine: [-6, 0, 0] })], [1.1, { root: [0, 0, -360] }]] };
+  c.Dodge = dodge(S); c.Roll = roll(S);
+  c.RollAttack = rollAttack(S, [[0, lunge], [0.2, lunge], [0.4, {}]], 0.4);
+  return c;
+}
+function spearmanClips(S) {
+  const c = locomotion(S, [0.3, 0.15]);
+  // 공격: 창 찌르기 (몸을 틀며 팔을 앞으로 뻗음)
+  const pull = plus(S, { spine: [0, 0, 10], RArm: [-20, 0, 0], RFore: [90, 0, 0], RHand: [-70, 0, 0], LArm: [-5, 0, 0] });
+  const thrust = plus(S, { spine: [-10, 0, -10], RArm: [70, 10, 0], RFore: [10, 0, 0], RHand: [-80, 0, 0], LArm: [5, 0, 0], LUpLeg: [10, 0, 0], RUpLeg: [-8, 0, 0], rootT: [0, 0, -0.04] });
+  c.Attack = { len: 0.8, keys: [[0, {}], [0.18, pull], [0.32, thrust], [0.5, thrust], [0.8, {}]] };
+  // 대시 공격: 크게 내딛으며 찌르기
+  const lunge = plus(S, { rootT: [0, 0, -0.2], spine: [-22, 0, -14], LUpLeg: [55, 0, 0], LLeg: [-60, 0, 0], RUpLeg: [-38, 0, 0], RLeg: [-8, 0, 0], RFoot: [40, 0, 0],
+    RArm: [72, 12, 0], RFore: [6, 0, 0], RHand: [-78, 0, 0], LArm: [10, 0, 0] });
+  c.DashAttack = { len: 0.9, keys: [[0, {}], [0.2, plus(S, { rootT: [0, 0, -0.08], spine: [-14, 0, 14], RArm: [-20, 0, 0], RFore: [90, 0, 0], RHand: [-70, 0, 0] })], [0.38, lunge], [0.62, lunge], [0.9, {}]] };
+  // 강공격 = 밀쳐내기: 창을 크게 돌려 앞을 쓸어냄
+  const windup = plus(S, { rootT: [0, 0, -0.08], spine: [-6, 0, -65], RArm: [40, -45, 0], RFore: [-30, 0, 0], RHand: [-10, 0, 0], LArm: [30, 20, 0] });
+  const sweep = plus(S, { rootT: [0, 0, -0.1], spine: [-12, 0, 55], RArm: [60, 25, 0], RFore: [-40, 0, 0], RHand: [-20, 0, 0], LArm: [40, -20, 0], LUpLeg: [30, 0, 0], LLeg: [-30, 0, 0] });
+  c.HeavyAttack = { len: 1.3, keys: [[0, {}], [0.4, windup], [0.55, windup], [0.75, sweep], [1.0, sweep], [1.3, {}]] };
+  c.Dodge = dodge(S); c.Roll = roll(S);
+  c.RollAttack = rollAttack(S, [[0, lunge], [0.25, lunge], [0.45, {}]], 0.45);
+  return c;
+}
+function archerClips(S) {
+  const c = locomotion(S, [1, 0.2]);
+  // 공격 = 연발 석궁: 팔을 들어 겨누고 세 발 (반동)
+  const aim = plus(S, { spine: [0, 0, 4], head: [0, 0, -4], RArm: [50, 6, 0], RFore: [-20, 0, 0], RHand: [-30, 0, 0], LArm: [10, 0, 0] });
+  const kick = plus(S, { spine: [3, 0, 4], head: [0, 0, -4], RArm: [54, 6, 0], RFore: [-12, 0, 0], RHand: [-30, 0, 0], LArm: [10, 0, 0] });
+  c.Attack = { len: 0.9, keys: [[0, {}], [0.15, aim], [0.25, kick], [0.35, aim], [0.45, kick], [0.55, aim], [0.65, kick], [0.9, {}]] };
+  // 대시 공격: 미끄러지듯 낮게 들어가며 석궁 쏘기
+  const slide = plus(S, { rootT: [0, 0, -0.28], spine: [6, 0, 10], LUpLeg: [70, 6, 0], LLeg: [-20, 0, 0], RUpLeg: [-10, -6, 0], RLeg: [-110, 0, 0], RFoot: [30, 0, 0],
+    RArm: [74, 10, 0], RFore: [8, 0, 0], RHand: [-82, 0, 0], LArm: [-30, 40, 0] });
+  c.DashAttack = { len: 0.9, keys: [[0, {}], [0.2, slide], [0.35, slide], [0.42, { ...slide, RFore: [88, 0, 0] }], [0.6, slide], [0.9, {}]] };
+  // 강공격 = 특대궁: 등에서 꺼내 꽉 당겨 쏘고 다시 멤
+  const reach = plus(S, { spine: [0, 0, 0], RArm: [10, -10, 0], LArm: [140, 30, 0], LFore: [100, 0, 0], bow: 0 });
+  // 왼쪽 어깨를 과녁 쪽으로 (몸통 오른쪽으로 60도), 왼팔은 과녁을 향해 쭉, 오른팔은 팔꿈치를 옆으로 접어 턱까지 당김
+  const side = { spine: [0, 0, -60], head: [0, 0, 55], LArm: [88, 0, 60], LFore: [0, 0, 0], LHand: [0, 0, 0], RHand: [0, 0, 0], LUpLeg: [10, 10, 0], RUpLeg: [-10, -10, 0], bow: 1 };
+  const hold = plus(S, { ...side, RArm: [88, -90, 40], RFore: [60, 0, 0] });
+  const draw = plus(S, { ...side, RArm: [88, -90, 70], RFore: [150, 0, 0] });
+  const release = plus(S, { ...side, LArm: [84, 0, 60], RArm: [80, -90, 100], RFore: [90, 0, 0] });
+  c.HeavyAttack = { len: 2.4, keys: [[0, {}], [0.3, reach], [0.4, { ...reach, bow: 1 }], [0.7, hold], [1.4, draw], [1.6, release], [1.9, release], [2.15, { ...reach, bow: 1 }], [2.25, reach], [2.4, {}]] };
+  c.Dodge = dodge(S); c.Roll = roll(S);
+  c.RollAttack = rollAttack(S, [[0, slide], [0.12, { ...slide, RFore: [88, 0, 0] }], [0.25, slide], [0.45, {}]], 0.45);
+  return c;
+}
+const CLIP_ORDER = ['Idle', 'Walk', 'Run', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack'];
+
+// ---------------------------------------------------------------- 마디 자세 (부모 기준) 계산
+function localPoses(pose, hasBow) {
+  const L = {};
+  const qSpine = qEuler(pose.spine), qRoot = qEuler(pose.root);
+  L.hips = { t: add(OFF.hips, pose.rootT), q: qMul(qRoot, qSpine) };
+  for (const j of J.slice(1)) {
+    let q = qEuler(pose[j]);
+    if (j === 'LUpLeg' || j === 'RUpLeg') q = qMul(qInv(qSpine), q);   // 다리는 몸통 숙임과 상관없이 골반 기준
+    L[j] = { t: OFF[j], q };
+  }
+  if (hasBow) {
+    // 손에 쥔 활의 자세를 몸통 기준으로 구해 등 자세와 섞는다
+    const W = {}; W.hips = L.hips;
+    for (const j of ['LArm', 'LFore', 'LHand']) W[j] = tMul(W[PARENT[j]], L[j]);
+    const inHand = tMul(tInv(W.hips), tMul(W.LHand, BOW_IN_HAND));
+    const u = Math.min(1, Math.max(0, pose.bow));
+    L.GreatBow = { t: BOW_BACK.t.map((v, k) => lerp(v, inHand.t[k], u)), q: qSlerpN(BOW_BACK.q, inHand.q, u) };
+  }
+  return L;
+}
+function worldPoses(L, names) {
+  const W = {};
+  for (const j of names) W[j] = PARENT[j] ? tMul(W[PARENT[j]], L[j]) : L[j];
+  return W;
+}
+
+// ---------------------------------------------------------------- GLB 쓰기 (마디 계층 + 동작)
+function glbFile(file, json, bins) {
+  let js = Buffer.from(JSON.stringify(json)); while (js.length % 4) js = Buffer.concat([js, Buffer.from(' ')]);
+  const bin = Buffer.concat(bins);
+  const head = Buffer.alloc(12); head.write('glTF', 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + 8 + js.length + 8 + bin.length, 8);
+  const c1 = Buffer.alloc(8); c1.writeUInt32LE(js.length, 0); c1.write('JSON', 4);
+  const c2 = Buffer.alloc(8); c2.writeUInt32LE(bin.length, 0); c2.write('BIN\0', 4);
+  fs.writeFileSync(file, Buffer.concat([head, c1, js, c2, bin]));
+}
+function Packer() { this.bins = []; this.views = []; this.accs = []; this.off = 0; }
+Packer.prototype.add = function (arr, type, opt) {
+  const buf = Buffer.from(new Float32Array(arr).buffer);
+  const v = { buffer: 0, byteOffset: this.off, byteLength: buf.length }; if (opt && opt.target) v.target = opt.target;
+  this.views.push(v); this.bins.push(buf); this.off += buf.length;
+  const n = { SCALAR: 1, VEC3: 3, VEC4: 4 }[type];
+  const a = { bufferView: this.views.length - 1, componentType: 5126, count: arr.length / n, type };
+  if (opt && opt.minmax) { const mn = Array(n).fill(1e9), mx = Array(n).fill(-1e9); for (let i = 0; i < arr.length; i += n) for (let d = 0; d < n; d++) { mn[d] = Math.min(mn[d], arr[i + d]); mx[d] = Math.max(mx[d], arr[i + d]); } a.min = mn; a.max = mx; }
+  this.accs.push(a); return this.accs.length - 1;
+};
+const MAT = [{ pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.95 }, doubleSided: true }];
+const FPS = 30;
+
+function buildCharacter(name, parts, stance, clips) {
+  const names = parts.GreatBow ? [...J, 'GreatBow'] : J.slice();
+  const hasBow = !!parts.GreatBow;
+  const pk = new Packer(), nodes = [], meshes = [];
+  const rest = localPoses(fullPose(stance, {}), hasBow);   // 노드 기본값 = 자세(Idle 0 초)
+  names.forEach((j, i) => {
+    const m = parts[j]; let mesh;
+    if (m.p.length) {
+      const b = pk.add(m.p, 'VEC3', { target: 34962, minmax: true }); pk.add(m.n, 'VEC3', { target: 34962 }); pk.add(m.c, 'VEC3', { target: 34962 });
+      meshes.push({ name: j, primitives: [{ mode: 4, attributes: { POSITION: b, NORMAL: b + 1, COLOR_0: b + 2 }, material: 0 }] }); mesh = meshes.length - 1;
+    }
+    const nd = { name: j, translation: gV(rest[j].t), rotation: gQ(rest[j].q) };
+    if (mesh !== undefined) nd.mesh = mesh;
+    const kids = names.map((k, ki) => (PARENT[k] === j ? ki : -1)).filter((ki) => ki >= 0);
+    if (kids.length) nd.children = kids;
+    nodes.push(nd);
+  });
+  const animations = [], table = ['# ' + name + '_anim.txt: tools/make_game2_rigs.js 가 만든다. 마디 ' + names.length + ' 개 (' + names.join(' ') + '). GLB 좌표(위 +Y, 앞 -Z), 서 있는 자세 기준 이동+회전',
+    'parts ' + names.length];
+  const restW = worldPoses(rest, names);
+  for (const cn of CLIP_ORDER) {
+    const clip = clips[cn], nf = Math.max(2, Math.round(clip.len * FPS));
+    const times = [], rot = {}, tra = {};
+    names.forEach((j) => { rot[j] = []; tra[j] = []; });
+    table.push('clip ' + cn + ' ' + nf + ' ' + clip.len.toFixed(4));
+    for (let f = 0; f <= nf; f++) {
+      const t = Math.min(clip.len, f / FPS * (clip.len * FPS / nf));
+      times.push(t);
+      const L = localPoses(samplePose(clip, stance, t), hasBow);
+      names.forEach((j) => { rot[j].push(...gQ(L[j].q)); tra[j].push(...gV(L[j].t)); });
+      if (f < nf) {   // 엔진 표: 마디마다 (지금 월드) * (서 있는 월드)^-1
+        const W = worldPoses(L, names), row = [];
+        for (const j of names) { const R = tMul(W[j], tInv(restW[j])); row.push(...gV(R.t), ...gQ(qNorm(R.q))); }
+        table.push(row.map((v) => v.toFixed(4)).join(' '));
+      }
+    }
+    const tin = pk.add(times, 'SCALAR', { minmax: true });
+    const samplers = [], channels = [];
+    names.forEach((j, ni) => {
+      samplers.push({ input: tin, output: pk.add(rot[j], 'VEC4'), interpolation: 'LINEAR' }); channels.push({ sampler: samplers.length - 1, target: { node: ni, path: 'rotation' } });
+      if (j === 'hips' || j === 'GreatBow') { samplers.push({ input: tin, output: pk.add(tra[j], 'VEC3'), interpolation: 'LINEAR' }); channels.push({ sampler: samplers.length - 1, target: { node: ni, path: 'translation' } }); }
+    });
+    animations.push({ name: cn, samplers, channels });
+  }
+  const json = { asset: { version: '2.0', generator: 'make_game2_rigs.js' }, scene: 0, scenes: [{ nodes: [0] }], nodes, meshes, accessors: pk.accs, bufferViews: pk.views, buffers: [{ byteLength: pk.off }], materials: MAT, animations };
+  glbFile(path.join(outDir, name + '_rig.glb'), json, pk.bins);
+  // 엔진용 마디 모델: 서 있는 자세의 월드 위치로 구워 낸다
+  const pdir = path.join(outDir, name + '_parts'); fs.mkdirSync(pdir, { recursive: true });
+  names.forEach((j, i) => {
+    const m = parts[j], W = restW[j], pp = [], nn = [];
+    for (let k = 0; k < m.p.length; k += 3) {
+      // m.p 는 GLB 좌표 -> 엔진 좌표로 되돌려 자세를 적용하고 다시 GLB 로
+      const v = [m.p[k], -m.p[k + 2], m.p[k + 1]], n = [m.n[k], -m.n[k + 2], m.n[k + 1]];
+      pp.push(...gV(add(W.t, qRot(W.q, v)))); nn.push(...gV(qRot(W.q, n)));
+    }
+    const pk2 = new Packer(); const b = pk2.add(pp, 'VEC3', { target: 34962, minmax: true }); pk2.add(nn, 'VEC3', { target: 34962 }); pk2.add(m.c, 'VEC3', { target: 34962 });
+    glbFile(path.join(pdir, 'p' + i + '.glb'), { asset: { version: '2.0', generator: 'make_game2_rigs.js' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: j, mesh: 0 }],
+      meshes: [{ name: j, primitives: [{ mode: 4, attributes: { POSITION: b, NORMAL: b + 1, COLOR_0: b + 2 }, material: 0 }] }], accessors: pk2.accs, bufferViews: pk2.views, buffers: [{ byteLength: pk2.off }], materials: MAT }, pk2.bins);
+  });
+  fs.writeFileSync(path.join(pdir, name + '_anim.txt'), table.join('\n') + '\n');
+  console.log('만든 것: ' + name + '_rig.glb, ' + name + '_parts/ (마디 ' + names.length + ', 동작 ' + CLIP_ORDER.map((c) => c + ' ' + clips[c].len + 's').join(', ') + ')');
+}
+
+fs.mkdirSync(outDir, { recursive: true });
+buildCharacter('assassin', assassinParts(), ASSASSIN_STANCE, assassinClips(ASSASSIN_STANCE));
+buildCharacter('spearman', spearmanParts(), SPEARMAN_STANCE, spearmanClips(SPEARMAN_STANCE));
+buildCharacter('archer', archerParts(), ARCHER_STANCE, archerClips(ARCHER_STANCE));

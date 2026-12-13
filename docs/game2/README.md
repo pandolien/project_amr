@@ -36,3 +36,27 @@ node tools/make_game2_characters.js     # Data/Object/game2/chars/ 아래에 다
 ![암살자](char_assassin.png)
 ![창병](char_spearman.png)
 ![궁수](char_archer.png)
+
+## 캐릭터 동작 (마디 인형)
+
+`node tools/make_game2_rigs.js` 로 세 캐릭터를 14 마디(궁수는 특대궁까지 15 마디)로 나누고 동작 9종을 붙인다.
+
+| 동작 | 이름 | 비고 |
+|---|---|---|
+| 서기 / 걷기 / 뛰기 | Idle / Walk / Run | 반복 재생 |
+| 공격 (평타) | Attack | 암살자 베기+찌르기, 창병 찌르기, 궁수 연발 석궁 3연사 |
+| 회피 | Dodge | 몸을 낮추며 옆으로 비킴 |
+| 대시 공격 | DashAttack | 낮게 뛰어들며 공격 (궁수는 미끄러지며 석궁) |
+| 구르기 | Roll | 몸을 말고 앞으로 한 바퀴 |
+| 구르기 공격 | RollAttack | 구른 뒤 일어나며 대시 공격 자세 |
+| 강공격 | HeavyAttack | 암살자 회전 베기, 창병 밀쳐내기(오른쪽에서 왼쪽으로 쓸기), 궁수 특대궁 (등에서 꺼내 당겨 쏘고 다시 멤) |
+
+출력 (`Data/Object/game2/chars/`):
+- `<이름>_rig.glb`: 마디 계층 + glTF 동작 9개. three.js `AnimationMixer` 로 바로 재생.
+- `<이름>_parts/pN.glb` + `<이름>_anim.txt`: 엔진(Qt)용. 형식은 군인 마디 인형 `human_anim.txt` 와 같음 (마디 순서 hips head LArm LFore LHand RArm RFore RHand LUpLeg LLeg LFoot RUpLeg RLeg RFoot). 단 앞쪽이 GLB -Z.
+- 몸의 실제 이동(앞으로 나아가기, 구르며 이동)은 게임이 맡고, 동작은 제자리 몸짓만 담는다.
+
+![암살자 동작](anim_assassin.png)
+![창병 동작 1](anim_spearman_1.png)
+![창병 동작 2](anim_spearman_2.png)
+![궁수 동작](anim_archer.png)

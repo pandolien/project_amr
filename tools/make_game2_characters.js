@@ -264,5 +264,8 @@ function archer() {
   m.quad([0.1, -0.02, 1.7], [0.11, -0.03, 1.72], [0.2, -0.2, 1.86], [0.18, -0.2, 1.84], RED);   // 깃털
   return m;
 }
+module.exports = { Mesh, lin, writeGlb };
+if (require.main === module) {
 const chars = { assassin: assassin(), spearman: spearman(), archer: archer() };
 for (const k of Object.keys(chars)) { const one = {}; one[k] = chars[k]; writeGlb(path.join(outDir, k + '.glb'), one); console.log('만든 것: ' + k + '.glb (' + chars[k].p.length / 9 + ' 삼각형)'); }
+}
