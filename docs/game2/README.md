@@ -29,6 +29,8 @@ node tools/make_game2_characters.js     # Data/Object/game2/chars/ 아래에 다
 
 | 파일 | 내용 |
 |---|---|
+| `Data/Object/game2/chars/spearman.glb` | 창병 (중거리). 사슬 갑옷과 푸른 겉옷, 챙 있는 둥근 쇠 투구, 작은 원형 방패, 약 2.6 m 창을 두 손으로 겨눈 자세. 정적 모델 |
 | `Data/Object/game2/chars/assassin.glb` | 암살자 (근접). 검은 두건·망토, 붉은 목도리, 단검 두 자루, 등 뒤 투척 단검 셋. 키 약 1.75 m, 발이 원점, 앞이 +Y. 정적 모델 (걷기 동작은 다음 단계) |
 
 ![암살자](char_assassin.png)
+![창병](char_spearman.png)
