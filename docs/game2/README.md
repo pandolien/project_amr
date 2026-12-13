@@ -20,3 +20,15 @@ node tools/make_game2_map.js                       # Data/Object/game2/ 아래�
 
 ![전체](map3d_overview.png)
 ![성터](map3d_castle.png)
+
+## 캐릭터
+
+```bash
+node tools/make_game2_characters.js     # Data/Object/game2/chars/ 아래에 다시 만든다
+```
+
+| 파일 | 내용 |
+|---|---|
+| `Data/Object/game2/chars/assassin.glb` | 암살자 (근접). 검은 두건·망토, 붉은 목도리, 단검 두 자루, 등 뒤 투척 단검 셋. 키 약 1.75 m, 발이 원점, 앞이 +Y. 정적 모델 (걷기 동작은 다음 단계) |
+
+![암살자](char_assassin.png)
