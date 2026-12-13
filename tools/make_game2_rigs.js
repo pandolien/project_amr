@@ -156,6 +156,7 @@ const SPEARMAN_STANCE = {   // 창을 오른쪽 허리에서 앞으로 겨누고
   RArm: [12, -8, 0], RFore: [62, 0, 0], RHand: [-76, 0, 4],
   LUpLeg: [18, 6, 0], LLeg: [-12, 0, 0], LFoot: [-6, 0, 0],
   RUpLeg: [-14, -6, 0], RLeg: [-8, 0, 0], RFoot: [20, 0, 0],
+  levelR: true,
 };
 
 // ---------------------------------------------------------------- 궁수
@@ -213,7 +214,7 @@ const ARCHER_STANCE = {   // 석궁을 오른쪽 허리에서 앞으로, 왼손�
   RArm: [14, -8, 0], RFore: [70, 0, 0], RHand: [-80, 0, 0],
   LUpLeg: [6, 4, 0], LLeg: [-6, 0, 0], LFoot: [0, 0, 0],
   RUpLeg: [-4, -4, 0], RLeg: [-6, 0, 0], RFoot: [4, 0, 0],
-  bow: 0,
+  bow: 0, levelR: true,
 };
 // 특대궁 위치: 등(bow=0) / 왼손(bow=1)
 const BOW_BACK = { t: [0.02, -0.5, 0.17], q: qAxis([0, 1, 0], 0.45) };
@@ -259,9 +260,12 @@ function gait(S, aL, aR, g) {
     }
     const c = Math.cos(TAU * ph);   // +1: 왼발이 앞
     const base = (j) => (S[j] || [0, 0, 0]);
-    k.LArm = [base('LArm')[0] - g.arm * c * aL, base('LArm')[1], base('LArm')[2]];
-    k.RArm = [base('RArm')[0] + g.arm * c * aR, base('RArm')[1], base('RArm')[2]];
-    k.LFore = [base('LFore')[0] + g.elbow * aL, 0, 0]; k.RFore = [base('RFore')[0] + g.elbow * aR, 0, 0];
+    // 팔: 싸움 자세에서 풀고 내려서 다리와 반대로 앞뒤로 흔든다 (왼발이 앞이면 오른팔이 앞)
+    const armL = -g.arm * c * aL, armR = g.arm * c * aR;
+    k.LArm = [armL + 4, 8, 0]; k.RArm = [armR + 4, -8, 0];
+    k.LFore = [g.elbow + Math.max(0, armL) * 0.5, 0, 0]; k.RFore = [g.elbow + Math.max(0, armR) * 0.5, 0, 0];
+    k.LHand = [0, 0, 0];
+    k.RHand = [S.levelR ? -(k.RArm[0] + k.RFore[0]) : 0, 0, 0];   // 창·석궁은 흔들려도 앞으로 수평
     k.spine = [base('spine')[0] - g.lean, 0, base('spine')[2] - g.twist * c];
     k.head = [base('head')[0] + g.lean * 0.6, 0, base('head')[2] + g.twist * c * 0.8];
     k.root = [0, 0, 0];
@@ -280,8 +284,8 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
   const [aL, aR] = armSwing;
   const idle = { len: 1.6, loop: true, keys: [
     [0, {}], [0.8, plus(S, { spine: [-2, 0, 0], LArm: [3 * aL, 0, 0], RArm: [3 * aR, 0, 0], head: [2, 0, 0], rootT: [0, 0, -0.012] })], [1.6, {}]] };
-  const walk = gait(S, aL, aR, { len: 1.0, hip: 24, kneeSt: 12, kneeSw: 55, arm: 18, elbow: 8, lean: 4, twist: 5, bob: 0.025, toeOff: 22, heel: 12, flight: 0 });
-  const run = gait(S, aL, aR, { len: 0.7, hip: 40, kneeSt: 30, kneeSw: 105, arm: 38, elbow: 55, lean: 14, twist: 9, bob: 0.0, toeOff: 30, heel: 6, flight: 0.06 });
+  const walk = gait(S, aL, aR, { len: 1.0, hip: 24, kneeSt: 12, kneeSw: 55, arm: 30, elbow: 14, lean: 4, twist: 5, bob: 0.025, toeOff: 22, heel: 12, flight: 0 });
+  const run = gait(S, aL, aR, { len: 0.7, hip: 40, kneeSt: 30, kneeSw: 105, arm: 50, elbow: 80, lean: 14, twist: 9, bob: 0.0, toeOff: 30, heel: 6, flight: 0.06 });
   return { Idle: idle, Walk: walk, Run: run };
 }
 // 회피: 몸을 낮추며 옆(왼쪽)으로 비키는 한 걸음 (실제 이동은 게임이 한다)
@@ -317,7 +321,7 @@ function rollAttack(S, strikeKeys, len) {
 
 // ---- 캐릭터별 공격
 function assassinClips(S) {
-  const c = locomotion(S, [0.5, 0.5]);
+  const c = locomotion(S, [1, 1]);
   // 공격: 오른손 가로 베기 -> 왼손 찌르기 (2 연타)
   const slashWind = plus(S, { spine: [0, 0, 30], RArm: [55, -55, 0], RFore: [40, 0, 0], RHand: [-80, 0, -30] });
   const slashEnd = plus(S, { spine: [-6, 0, -35], RArm: [80, 40, 0], RFore: [10, 0, 0], RHand: [-80, 0, 20], LArm: [20, 15, 0] });
@@ -336,7 +340,7 @@ function assassinClips(S) {
   return c;
 }
 function spearmanClips(S) {
-  const c = locomotion(S, [0.3, 0.15]);
+  const c = locomotion(S, [0.9, 0.6]);
   // 공격: 창 찌르기 (몸을 틀며 팔을 앞으로 뻗음)
   const pull = plus(S, { spine: [0, 0, 10], RArm: [-20, 0, 0], RFore: [90, 0, 0], RHand: [-70, 0, 0], LArm: [-5, 0, 0] });
   const thrust = plus(S, { spine: [-10, 0, -10], RArm: [70, 10, 0], RFore: [10, 0, 0], RHand: [-80, 0, 0], LArm: [5, 0, 0], LUpLeg: [10, 0, 0], RUpLeg: [-8, 0, 0], rootT: [0, 0, -0.04] });
@@ -354,7 +358,7 @@ function spearmanClips(S) {
   return c;
 }
 function archerClips(S) {
-  const c = locomotion(S, [1, 0.2]);
+  const c = locomotion(S, [1, 0.8]);
   // 공격 = 연발 석궁: 팔을 들어 겨누고 세 발 (반동)
   const aim = plus(S, { spine: [0, 0, 4], head: [0, 0, -4], RArm: [50, 6, 0], RFore: [-20, 0, 0], RHand: [-30, 0, 0], LArm: [10, 0, 0] });
   const kick = plus(S, { spine: [3, 0, 4], head: [0, 0, -4], RArm: [54, 6, 0], RFore: [-12, 0, 0], RHand: [-30, 0, 0], LArm: [10, 0, 0] });
