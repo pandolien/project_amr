@@ -244,7 +244,8 @@ function samplePose(clip, stance, t) {
   if (mode === 'spline' && span > 0) {
     const a0 = P(i - 1), b1 = P(i + 2), t0 = T(i - 1), t3 = T(i + 2);
     const tan = (v0, v2, ta, tb) => (tb > ta ? (v2 - v0) / (tb - ta) : 0);
-    const one = (v0, v1, v2, v3) => hermite(v1, v2, i > 0 ? tan(v0, v2, t0, t2) : tan(v1, v2, t1, t2), i + 2 < K.length ? tan(v1, v3, t1, t3) : tan(v1, v2, t1, t2), span, u0);
+    const endT = (v1, v2) => (clip.loop ? tan(v1, v2, t1, t2) : 0);   // 반복이 아니면 처음과 끝은 멈춰 있다가 출발·도착
+    const one = (v0, v1, v2, v3) => hermite(v1, v2, i > 0 ? tan(v0, v2, t0, t2) : endT(v1, v2), i + 2 < K.length ? tan(v1, v3, t1, t3) : endT(v1, v2), span, u0);
     for (const c of CH) p[c] = Array.isArray(a[c]) ? a[c].map((v, k) => one(a0[c][k], v, b[c][k], b1[c][k])) : one(a0[c], a[c], b[c], b1[c]);
     return p;
   }
