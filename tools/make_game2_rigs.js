@@ -96,8 +96,8 @@ function assassinParts() {
   H.box(-0.06, 0.122, 0.135, -0.02, 0.135, 0.155, EYE); H.box(0.02, 0.122, 0.135, 0.06, 0.135, 0.155, EYE);
   H.ball(0, -0.04, 0.15, 0.145, CLOTH);
   H.quad([-0.12, -0.1, 0.12], [0.12, -0.1, 0.12], [0.16, -0.2, -0.1], [-0.16, -0.2, -0.1], CLOTH);
-  // 단검: 오른손은 앞으로(+y), 왼손은 거꾸로 쥠(-y)
-  for (const s of ['L', 'R']) {
+  // 단검 하나: 오른손, 날이 손 +y 쪽 (왼손은 빈손)
+  for (const s of ['R']) {
     const m = P[s + 'Hand'], d = s === 'R' ? 1 : -1;
     m.box(-0.015, -0.03, -0.075, 0.015, 0.03, -0.045, LEATHER);   // 손잡이
     m.box(-0.03, d * 0.03 - 0.008, -0.075, 0.03, d * 0.03 + 0.008, -0.045, STEEL);   // 날밑
@@ -324,12 +324,22 @@ function rollAttack(S, strikeKeys, len) {
 // ---- 캐릭터별 공격
 function assassinClips(S) {
   const c = locomotion(S, [1, 1]);
-  // 공격: 오른손 가로 베기 -> 왼손 찌르기 (2 연타)
-  const slashWind = plus(S, { spine: [0, 0, 30], RArm: [55, -55, 0], RFore: [40, 0, 0], RHand: [-80, 0, -30] });
-  const slashEnd = plus(S, { spine: [-6, 0, -35], RArm: [80, 40, 0], RFore: [10, 0, 0], RHand: [-80, 0, 20], LArm: [20, 15, 0] });
-  const stab = plus(S, { spine: [-10, 0, 25], LArm: [80, -10, 0], LFore: [5, 0, 0], LHand: [-15, 0, 0], RArm: [20, -20, 0], LUpLeg: [30, 4, 0], LLeg: [-30, 0, 0] });
-  c.Attack = { len: 0.7, keys: [[0, {}], [0.1, slashWind], [0.22, slashEnd], [0.36, plus(S, { spine: [0, 0, -10] })], [0.48, stab], [0.7, {}]] };
-  // 대시 공격: 낮게 뛰어들며 두 단검으로 찌르기
+  // 공격 3 연타 (오른손 단검 하나, 왼손은 앞에서 막는 자세)
+  const guard = { LArm: [40, -15, 0], LFore: [80, 0, 0], LHand: [0, 0, 0] };
+  //   1타: 오른쪽에서 왼쪽으로 가로 베기
+  const a1w = plus(S, { ...guard, spine: [0, 0, -30], RArm: [20, -50, 0], RFore: [-35, 0, 0], RHand: [0, 0, 0] });
+  const a1h = plus(S, { ...guard, spine: [-4, 0, 35], RArm: [55, 55, 0], RFore: [-45, 0, 0], RHand: [10, 0, 0], LUpLeg: [10, 0, 0] });
+  c.Attack1 = { len: 0.5, keys: [[0, {}], [0.12, a1w], [0.24, a1h], [0.32, a1h], [0.5, {}]] };
+  //   2타: 되돌아오며 왼쪽에서 오른쪽으로 손등 베기 (1타 끝 자세에서 시작)
+  const a2h = plus(S, { ...guard, spine: [-4, 0, -40], RArm: [60, -60, 0], RFore: [-50, 0, 0], RHand: [10, 0, 0], RUpLeg: [10, 0, 0] });
+  c.Attack2 = { len: 0.5, keys: [[0, {}], [0.1, a1h], [0.24, a2h], [0.32, a2h], [0.5, {}]] };
+  //   3타: 한 걸음 내디디며 힘껏 찌르기 (마무리)
+  const a3w = plus(S, { ...guard, spine: [0, 0, -25], RArm: [-30, 0, 0], RFore: [45, 0, 0], RHand: [-20, 0, 0], rootT: [0, 0, 0.02] });
+  const a3h = plus(S, { ...guard, spine: [-22, 0, 20], head: [-10, 0, 0], RArm: [70, 8, 0], RFore: [-60, 0, 0], RHand: [-35, 0, 0],
+    LUpLeg: [-20, 0, 0], RUpLeg: [55, 0, 0], RLeg: [-55, 0, 0], LLeg: [-10, 0, 0], LFoot: [30, 0, 0], RFoot: [0, 0, 0], rootT: [0, 0, -0.12] });
+  c.Attack3 = { len: 0.75, keys: [[0, {}], [0.2, a3w], [0.34, a3h], [0.5, a3h], [0.75, {}]] };
+  const lungeStab = a3h;
+  // 대시 공격: 낮게 뛰어들며 단검으로 찌르기
   const lunge = plus(S, { rootT: [0, 0, -0.18], spine: [-28, 0, 0], head: [-14, 0, 0], LUpLeg: [60, 4, 0], LLeg: [-70, 0, 0], RUpLeg: [-30, -4, 0], RLeg: [-20, 0, 0], RFoot: [30, 0, 0],
     LArm: [100, -10, 0], LFore: [0, 0, 0], LHand: [-30, 0, 0], RArm: [100, 10, 0], RFore: [0, 0, 0], RHand: [-90, 0, 0] });
   c.DashAttack = { len: 0.8, keys: [[0, {}], [0.15, plus(S, { rootT: [0, 0, -0.1], spine: [-20, 0, 0], LArm: [-20, 30, 0], RArm: [-20, -30, 0], LFore: [20, 0, 0], RFore: [20, 0, 0] })], [0.32, lunge], [0.55, lunge], [0.8, {}]] };
@@ -382,6 +392,7 @@ function archerClips(S) {
   return c;
 }
 const CLIP_ORDER = ['Idle', 'Walk', 'Run', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack'];
+const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2', 'Attack3'] : [n]));
 
 // ---------------------------------------------------------------- 마디 자세 (부모 기준) 계산
 function localPoses(pose, hasBow) {
@@ -451,7 +462,7 @@ function buildCharacter(name, parts, stance, clips) {
   const animations = [], table = ['# ' + name + '_anim.txt: tools/make_game2_rigs.js 가 만든다. 마디 ' + names.length + ' 개 (' + names.join(' ') + '). GLB 좌표(위 +Y, 앞 -Z), 서 있는 자세 기준 이동+회전',
     'parts ' + names.length];
   const restW = worldPoses(rest, names);
-  for (const cn of CLIP_ORDER) {
+  for (const cn of clipNames(clips)) {
     const clip = clips[cn], nf = Math.max(2, Math.round(clip.len * FPS));
     const times = [], rot = {}, tra = {};
     names.forEach((j) => { rot[j] = []; tra[j] = []; });
@@ -491,7 +502,7 @@ function buildCharacter(name, parts, stance, clips) {
       meshes: [{ name: j, primitives: [{ mode: 4, attributes: { POSITION: b, NORMAL: b + 1, COLOR_0: b + 2 }, material: 0 }] }], accessors: pk2.accs, bufferViews: pk2.views, buffers: [{ byteLength: pk2.off }], materials: MAT }, pk2.bins);
   });
   fs.writeFileSync(path.join(pdir, name + '_anim.txt'), table.join('\n') + '\n');
-  console.log('만든 것: ' + name + '_rig.glb, ' + name + '_parts/ (마디 ' + names.length + ', 동작 ' + CLIP_ORDER.map((c) => c + ' ' + clips[c].len + 's').join(', ') + ')');
+  console.log('만든 것: ' + name + '_rig.glb, ' + name + '_parts/ (마디 ' + names.length + ', 동작 ' + clipNames(clips).map((c) => c + ' ' + clips[c].len + 's').join(', ') + ')');
 }
 
 fs.mkdirSync(outDir, { recursive: true });
