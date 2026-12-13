@@ -109,7 +109,7 @@ function assassinParts() {
 }
 const ASSASSIN_STANCE = {   // 낮게 웅크린 자세, 두 단검을 앞으로
   spine: [-8, 0, 0], head: [6, 0, 0],
-  LArm: [25, 12, 0], LFore: [70, 0, 0], LHand: [-20, 0, 0],
+  LArm: [27, 0, -168], LFore: [4, 0, 0], LHand: [10, 0, 0],   // 왼손은 엉덩이 뒤에 붙임
   RArm: [30, -10, 0], RFore: [65, 0, 0], RHand: [-70, 0, 0],
   LUpLeg: [12, 4, 0], LLeg: [-22, 0, 0], LFoot: [10, 0, 0],
   RUpLeg: [-4, -4, 0], RLeg: [-18, 0, 0], RFoot: [16, 0, 0],
@@ -325,8 +325,8 @@ function rollAttack(S, strikeKeys, len) {
 // ---- 캐릭터별 공격
 function assassinClips(S) {
   const c = locomotion(S, [1, 1]);
-  // 공격 3 연타 (오른손 단검 하나, 왼손은 앞에서 막는 자세)
-  const guard = { LArm: [40, -15, 0], LFore: [80, 0, 0], LHand: [0, 0, 0] };
+  // 공격 2 연타 (오른손 단검 하나, 왼손은 허리 뒤에 그대로)
+  const guard = {};
   // 오른손 기준: 안쪽 = 몸 앞을 가로질러 왼쪽, 바깥쪽 = 오른쪽
   const inW = plus(S, { ...guard, spine: [0, 0, 35], RArm: [45, 50, 0], RFore: [10, 0, 0], RHand: [-20, 0, 0] });   // 안쪽으로 당겨 모은 자세
   const outH = plus(S, { ...guard, spine: [-4, 0, -40], RArm: [60, -60, 0], RFore: [-50, 0, 0], RHand: [10, 0, 0], RUpLeg: [10, 0, 0] });   // 바깥쪽 끝
@@ -335,12 +335,6 @@ function assassinClips(S) {
   c.Attack1 = { len: 0.5, keys: [[0, {}], [0.12, inW], [0.24, outH], [0.32, outH], [0.5, {}]] };
   //   2타: 바깥쪽에서 안쪽으로 되돌려 베기 (1타 끝 자세에서 시작)
   c.Attack2 = { len: 0.5, keys: [[0, {}], [0.1, outH], [0.24, inH], [0.32, inH], [0.5, {}]] };
-  //   3타: 한 걸음 내디디며 힘껏 찌르기 (마무리)
-  const a3w = plus(S, { ...guard, spine: [0, 0, -45], RArm: [-30, 0, 0], RFore: [45, 0, 0], RHand: [-20, 0, 0], rootT: [0, 0, 0.02] });
-  const a3h = plus(S, { ...guard, spine: [-22, 0, -20], head: [-10, 0, 0], RArm: [70, 8, 0], RFore: [-60, 0, 0], RHand: [-35, 0, 0],
-    LUpLeg: [-20, 0, 0], RUpLeg: [55, 0, 0], RLeg: [-55, 0, 0], LLeg: [-10, 0, 0], LFoot: [30, 0, 0], RFoot: [0, 0, 0], rootT: [0, 0, -0.12] });
-  c.Attack3 = { len: 0.75, keys: [[0, {}], [0.2, a3w], [0.34, a3h], [0.5, a3h], [0.75, {}]] };
-  const lungeStab = a3h;
   // 대시 공격: 낮게 뛰어들며 단검으로 찌르기
   const lunge = plus(S, { rootT: [0, 0, -0.18], spine: [-28, 0, 0], head: [-14, 0, 0], LUpLeg: [60, 4, 0], LLeg: [-70, 0, 0], RUpLeg: [-30, -4, 0], RLeg: [-20, 0, 0], RFoot: [30, 0, 0],
     LArm: [100, -10, 0], LFore: [0, 0, 0], LHand: [-30, 0, 0], RArm: [100, 10, 0], RFore: [0, 0, 0], RHand: [-90, 0, 0] });
@@ -394,7 +388,7 @@ function archerClips(S) {
   return c;
 }
 const CLIP_ORDER = ['Idle', 'Walk', 'Run', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack'];
-const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2', 'Attack3'] : [n]));
+const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n]));
 
 // ---------------------------------------------------------------- 마디 자세 (부모 기준) 계산
 function localPoses(pose, hasBow) {
