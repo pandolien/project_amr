@@ -338,7 +338,15 @@ function assassinClips(S) {
   // 대시 공격: 낮게 뛰어들며 단검으로 찌르기
   const lunge = plus(S, { rootT: [0, 0, -0.18], spine: [-28, 0, 0], head: [-14, 0, 0], LUpLeg: [60, 4, 0], LLeg: [-70, 0, 0], RUpLeg: [-30, -4, 0], RLeg: [-20, 0, 0], RFoot: [30, 0, 0],
     LArm: [100, -10, 0], LFore: [0, 0, 0], LHand: [-30, 0, 0], RArm: [100, 10, 0], RFore: [0, 0, 0], RHand: [-90, 0, 0] });
-  c.DashAttack = { len: 0.8, keys: [[0, {}], [0.15, plus(S, { rootT: [0, 0, -0.1], spine: [-20, 0, 0], LArm: [-20, 30, 0], RArm: [-20, -30, 0], LFore: [20, 0, 0], RFore: [20, 0, 0] })], [0.32, lunge], [0.55, lunge], [0.8, {}]] };
+  // 대시 공격 = 1타 베기 + 앞으로 크게 내딛는 다리 (오른발을 앞으로 뻗어 딛고, 왼발은 뒤로 쭉)
+  const legsGo = { root: [0, 0, 15], rootT: [0, 0, -0.1], LUpLeg: [-20, 4, 0], LLeg: [-60, 0, 0], RUpLeg: [60, -4, 0], RLeg: [-25, 0, 0], RFoot: [-15, 0, 0], LFoot: [20, 0, 0] };
+  const legsLand = { root: [0, 0, 15], rootT: [0, 0, -0.27], LUpLeg: [-45, 4, 0], LLeg: [-10, 0, 0], LFoot: [45, 0, 0], RUpLeg: [78, -4, 0], RLeg: [-78, 0, 0], RFoot: [0, 0, 0] };
+  const leanIn = { spine: [-18, 0, 0], head: [-8, 0, 0] };
+  c.DashAttack = { len: 0.8, keys: [[0, {}],
+    [0.12, { ...inW, ...legsGo, spine: [inW.spine[0] - 14, 0, inW.spine[2]] }],
+    [0.28, { ...outH, ...legsLand, spine: [outH.spine[0] - 18, 0, outH.spine[2]], head: leanIn.head }],
+    [0.5, { ...outH, ...legsLand, spine: [outH.spine[0] - 18, 0, outH.spine[2]], head: leanIn.head }],
+    [0.8, {}]] };
   // 강공격: 두 팔을 벌리고 한 바퀴 회전 베기
   const spinArms = { LArm: [80, 70, 0], LFore: [10, 0, 0], LHand: [-60, 0, 0], RArm: [80, -70, 0], RFore: [10, 0, 0], RHand: [-90, 0, 0], spine: [-12, 0, 0] };
   c.HeavyAttack = { len: 1.1, keys: [[0, {}], [0.25, plus(S, { rootT: [0, 0, -0.16], spine: [-20, 0, 35], LArm: [40, 40, 0], RArm: [40, -40, 0], LLeg: [-50, 0, 0], RLeg: [-50, 0, 0] })],
