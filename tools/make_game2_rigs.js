@@ -114,6 +114,7 @@ const ASSASSIN_STANCE = {   // 낮게 웅크린 자세, 두 단검을 앞으로
   LUpLeg: [12, 4, 0], LLeg: [-22, 0, 0], LFoot: [10, 0, 0],
   RUpLeg: [-4, -4, 0], RLeg: [-18, 0, 0], RFoot: [16, 0, 0],
   rootT: [0, 0, -0.04],
+  root: [0, 0, 35],   // 몸을 대각선으로: 단검 쥔 오른쪽 어깨가 앞으로
 };
 
 // ---------------------------------------------------------------- 창병
@@ -335,8 +336,8 @@ function assassinClips(S) {
   //   2타: 바깥쪽에서 안쪽으로 되돌려 베기 (1타 끝 자세에서 시작)
   c.Attack2 = { len: 0.5, keys: [[0, {}], [0.1, outH], [0.24, inH], [0.32, inH], [0.5, {}]] };
   //   3타: 한 걸음 내디디며 힘껏 찌르기 (마무리)
-  const a3w = plus(S, { ...guard, spine: [0, 0, -25], RArm: [-30, 0, 0], RFore: [45, 0, 0], RHand: [-20, 0, 0], rootT: [0, 0, 0.02] });
-  const a3h = plus(S, { ...guard, spine: [-22, 0, 20], head: [-10, 0, 0], RArm: [70, 8, 0], RFore: [-60, 0, 0], RHand: [-35, 0, 0],
+  const a3w = plus(S, { ...guard, spine: [0, 0, -45], RArm: [-30, 0, 0], RFore: [45, 0, 0], RHand: [-20, 0, 0], rootT: [0, 0, 0.02] });
+  const a3h = plus(S, { ...guard, spine: [-22, 0, -20], head: [-10, 0, 0], RArm: [70, 8, 0], RFore: [-60, 0, 0], RHand: [-35, 0, 0],
     LUpLeg: [-20, 0, 0], RUpLeg: [55, 0, 0], RLeg: [-55, 0, 0], LLeg: [-10, 0, 0], LFoot: [30, 0, 0], RFoot: [0, 0, 0], rootT: [0, 0, -0.12] });
   c.Attack3 = { len: 0.75, keys: [[0, {}], [0.2, a3w], [0.34, a3h], [0.5, a3h], [0.75, {}]] };
   const lungeStab = a3h;
