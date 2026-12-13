@@ -261,9 +261,11 @@ function gait(S, aL, aR, g) {
     const c = Math.cos(TAU * ph);   // +1: 왼발이 앞
     const base = (j) => (S[j] || [0, 0, 0]);
     // 팔: 싸움 자세에서 풀고 내려서 다리와 반대로 앞뒤로 흔든다 (왼발이 앞이면 오른팔이 앞)
-    const armL = -g.arm * c * aL, armR = g.arm * c * aR;
-    k.LArm = [armL + 4, 8, 0]; k.RArm = [armR + 4, -8, 0];
-    k.LFore = [g.elbow + Math.max(0, armL) * 0.5, 0, 0]; k.RFore = [g.elbow + Math.max(0, armR) * 0.5, 0, 0];
+    // 팔은 다리보다 조금 늦게 따라오고, 앞으로는 조금 더, 뒤로는 덜 간다. 아래팔은 앞으로 갈 때만 살짝 더 굽힌다
+    const ca = Math.cos(TAU * (ph - 0.04)), sw = (v) => (v > 0 ? v : v * 0.6);
+    const armL = sw(-g.arm * ca * aL), armR = sw(g.arm * ca * aR);
+    k.LArm = [armL + 3, 6, 0]; k.RArm = [armR + 3, -6, 0];
+    k.LFore = [g.elbow + Math.max(0, armL) * 0.6, 0, 0]; k.RFore = [g.elbow + Math.max(0, armR) * 0.6, 0, 0];
     k.LHand = [0, 0, 0];
     k.RHand = [S.levelR ? -(k.RArm[0] + k.RFore[0]) : 0, 0, 0];   // 창·석궁은 흔들려도 앞으로 수평
     k.spine = [base('spine')[0] - g.lean, 0, base('spine')[2] - g.twist * c];
@@ -284,8 +286,8 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
   const [aL, aR] = armSwing;
   const idle = { len: 1.6, loop: true, keys: [
     [0, {}], [0.8, plus(S, { spine: [-2, 0, 0], LArm: [3 * aL, 0, 0], RArm: [3 * aR, 0, 0], head: [2, 0, 0], rootT: [0, 0, -0.012] })], [1.6, {}]] };
-  const walk = gait(S, aL, aR, { len: 1.0, hip: 24, kneeSt: 12, kneeSw: 55, arm: 30, elbow: 14, lean: 4, twist: 5, bob: 0.025, toeOff: 22, heel: 12, flight: 0 });
-  const run = gait(S, aL, aR, { len: 0.7, hip: 40, kneeSt: 30, kneeSw: 105, arm: 50, elbow: 80, lean: 14, twist: 9, bob: 0.0, toeOff: 30, heel: 6, flight: 0.06 });
+  const walk = gait(S, aL, aR, { len: 1.0, hip: 24, kneeSt: 12, kneeSw: 55, arm: 14, elbow: 12, lean: 4, twist: 5, bob: 0.025, toeOff: 22, heel: 12, flight: 0 });
+  const run = gait(S, aL, aR, { len: 0.7, hip: 40, kneeSt: 30, kneeSw: 105, arm: 32, elbow: 85, lean: 14, twist: 9, bob: 0.0, toeOff: 30, heel: 6, flight: 0.06 });
   return { Idle: idle, Walk: walk, Run: run };
 }
 // 회피: 몸을 낮추며 옆(왼쪽)으로 비키는 한 걸음 (실제 이동은 게임이 한다)
