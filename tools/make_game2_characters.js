@@ -196,5 +196,61 @@ function spearman() {
   m.frustum(0, 0.02, 0.105, 0.1, 1.42, 1.5, MAIL, 10);   // 목을 덮는 사슬
   return m;
 }
-const chars = { assassin: assassin(), spearman: spearman() };
+// ---------------------------------------------------------------- 장궁 궁수 (원거리)
+// 가죽 조끼와 초록 망토, 챙 둥근 모자에 깃털, 등에 화살통. 키만 한 장궁(약 1.8 m)을 시위를 당긴 자세. 갑옷이 없어 가볍게
+function archer() {
+  const m = new Mesh();
+  const TUNIC = 0x4f6b34, CLOAK = 0x2f4a26, LEATHER = 0x6b4628, DARK = 0x3a2618, SKIN = 0xc99a78, BOW = 0x7a5530, STRING = 0xe8e0c8, FEATHER = 0xd8d2c0, RED = 0xa82020, STEEL = 0xc8ccd4, PANTS = 0x5b5148;
+  // 다리: 옆으로 서서 버틴 자세, 가죽 장화
+  m.limb([0.1, 0.03, 0.9], [0.16, 0.12, 0.5], 0.07, PANTS); m.limb([0.16, 0.12, 0.5], [0.18, 0.14, 0.1], 0.065, PANTS);
+  m.limb([-0.1, -0.03, 0.9], [-0.16, -0.12, 0.5], 0.07, PANTS); m.limb([-0.16, -0.12, 0.5], [-0.18, -0.16, 0.1], 0.065, PANTS);
+  m.box(0.11, 0.06, 0, 0.25, 0.28, 0.36, LEATHER); m.box(-0.25, -0.26, 0, -0.11, -0.04, 0.36, LEATHER);
+  // 몸통: 초록 옷 + 가죽 조끼 + 허리띠, 오른쪽 가슴을 가로지르는 화살통 끈
+  m.frustum(0, 0, 0.17, 0.21, 0.86, 1.44, TUNIC, 10, 0.7);
+  m.frustum(0, 0, 0.18, 0.215, 1.0, 1.38, LEATHER, 10, 0.72);
+  m.frustum(0, 0, 0.2, 0.2, 0.92, 1.0, DARK, 10, 0.75);
+  m.box(-0.03, 0.12, 0.93, 0.03, 0.16, 0.99, 0xd4a93a);   // 허리띠 버클
+  m.limb([0.17, 0.12, 1.4], [-0.2, 0.13, 0.95], 0.02, DARK, 6);
+  m.limb([0.17, -0.12, 1.4], [-0.2, -0.13, 0.95], 0.02, DARK, 6);
+  // 짧은 초록 망토 (등 뒤, 허리 아래까지)
+  m.quad([0.22, -0.14, 1.44], [-0.22, -0.14, 1.44], [-0.28, -0.26, 0.75], [0.28, -0.26, 0.75], CLOAK);
+  m.quad([0.22, -0.14, 1.44], [0.28, -0.26, 0.75], [0.25, 0.0, 0.85], [0.22, 0.02, 1.42], CLOAK);
+  m.quad([-0.22, -0.14, 1.44], [-0.22, 0.02, 1.42], [-0.25, 0.0, 0.85], [-0.28, -0.26, 0.75], CLOAK);
+  m.frustum(0, 0, 0.2, 0.13, 1.38, 1.48, CLOAK, 10);   // 어깨 덮개
+  // 등의 화살통 (오른쪽 어깨 너머로 깃이 보이게 비스듬히)
+  { const q0 = [-0.12, -0.3, 0.95], q1 = [0.14, -0.28, 1.5];
+    m.limb(q0, q1, 0.07, LEATHER, 8);
+    m.limb([q0[0] + 0.01, q0[1], q0[2] + 0.1], [q0[0] + 0.03, q0[1], q0[2] + 0.13], 0.075, DARK, 8);
+    for (let k = 0; k < 5; k++) { const ox = 0.035 * Math.cos(k * 1.3), oy = 0.035 * Math.sin(k * 1.3);
+      const a = [q1[0] + ox, q1[1] + oy, q1[2]], b = [q1[0] + ox + 0.06, q1[1] + oy, q1[2] + 0.14];
+      m.limb(a, b, 0.008, BOW, 4);
+      m.quad([b[0] - 0.05, b[1], b[2] - 0.1], b, [b[0] + 0.01, b[1] + 0.02, b[2] + 0.02], [b[0] - 0.04, b[1] + 0.02, b[2] - 0.08], k % 2 ? FEATHER : RED); } }
+  // 팔: 왼팔은 활을 쥐고 앞으로 쭉, 오른팔은 시위를 턱 옆까지 당김
+  const grip = [-0.05, 0.62, 1.42], pull = [0.07, 0.08, 1.52];
+  m.limb([-0.2, 0.02, 1.4], [-0.12, 0.32, 1.42], 0.06, TUNIC); m.limb([-0.12, 0.32, 1.42], grip, 0.05, LEATHER);
+  m.limb([0.2, 0, 1.4], [0.36, -0.08, 1.48], 0.06, TUNIC); m.limb([0.36, -0.08, 1.48], pull, 0.05, LEATHER);
+  m.ball(grip[0], grip[1], grip[2], 0.05, LEATHER); m.ball(pull[0], pull[1], pull[2], 0.05, LEATHER);
+  // 장궁: 손잡이에서 위아래로 0.9 m 씩, 끝이 몸쪽으로 휘어짐
+  const N = 10, bp = (s) => [grip[0] - 0.02 * s, grip[1] - 0.2 * s * s, grip[2] + 0.9 * s];
+  for (let i = 0; i < N; i++) { const s0 = -1 + 2 * i / N, s1 = -1 + 2 * (i + 1) / N; const r = 0.022 - 0.01 * Math.abs((s0 + s1) / 2); m.limb(bp(s0), bp(s1), r, BOW, 6); }
+  m.limb([grip[0], grip[1], grip[2] - 0.07], [grip[0], grip[1], grip[2] + 0.07], 0.03, DARK, 6);   // 손잡이 가죽
+  m.limb(bp(1), pull, 0.005, STRING, 4); m.limb(bp(-1), pull, 0.005, STRING, 4);
+  // 시위에 건 화살 (앞으로 활을 조금 넘어감)
+  { const a = [pull[0], pull[1], pull[2]], d = [grip[0] - pull[0] + 0.03, grip[1] - pull[1], grip[2] - pull[2]], L = Math.hypot(...d), u = d.map((v) => v / L);
+    const tip = [0, 1, 2].map((k) => a[k] + u[k] * 0.78);
+    m.limb(a, tip, 0.008, BOW, 4);
+    m.quad([tip[0] - 0.015, tip[1], tip[2]], [tip[0] + 0.015, tip[1], tip[2]], [tip[0], tip[1] + 0.07, tip[2]], [tip[0], tip[1] + 0.07, tip[2]], STEEL);
+    m.quad([tip[0], tip[1], tip[2] - 0.015], [tip[0], tip[1], tip[2] + 0.015], [tip[0], tip[1] + 0.07, tip[2]], [tip[0], tip[1] + 0.07, tip[2]], STEEL);
+    m.quad([a[0], a[1] + 0.03, a[2]], [a[0], a[1] + 0.13, a[2]], [a[0], a[1] + 0.12, a[2] + 0.035], [a[0], a[1] + 0.04, a[2] + 0.035], RED); }
+  // 머리: 얼굴 + 챙 둥근 펠트 모자 + 깃털
+  m.ball(0, 0.03, 1.6, 0.1, SKIN);
+  m.box(-0.05, 0.12, 1.61, -0.02, 0.13, 1.63, 0x222222); m.box(0.02, 0.12, 1.61, 0.05, 0.13, 1.63, 0x222222);
+  m.frustum(0, 0.0, 0.11, 0.1, 1.48, 1.52, SKIN, 8);   // 목
+  m.frustum(0, 0.01, 0.2, 0.2, 1.665, 1.68, CLOAK, 14);   // 모자 챙
+  m.ball(0, 0.0, 1.7, 0.11, CLOAK);
+  m.frustum(0, 0.0, 0.112, 0.112, 1.68, 1.71, DARK, 12);   // 모자 띠
+  m.quad([0.1, -0.02, 1.7], [0.11, -0.03, 1.72], [0.2, -0.2, 1.86], [0.18, -0.2, 1.84], RED);   // 깃털
+  return m;
+}
+const chars = { assassin: assassin(), spearman: spearman(), archer: archer() };
 for (const k of Object.keys(chars)) { const one = {}; one[k] = chars[k]; writeGlb(path.join(outDir, k + '.glb'), one); console.log('만든 것: ' + k + '.glb (' + chars[k].p.length / 9 + ' 삼각형)'); }
