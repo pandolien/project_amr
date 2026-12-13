@@ -13,6 +13,11 @@
 //   input 1 <앞뒤 -1..1> <좌우 -1..1> <달리기 0/1> <바라보는 방향 rad>
 //   chat 1 안녕하세요                  말풍선 (id 다음의 나머지 줄 전체가 글)
 //   tick 0.05                         0.05 초 흐르게 하고 상태를 낸다
+//
+// game2 (PvP 파밍 게임): 폴더에 zones.txt 가 있으면 game2 맵으로 본다 (village_server Data/Object/game2).
+//   장애물은 <폴더>/obstacles.txt, 시작 자리는 zones.txt 의 start 줄, 접속하면 암살자로 시작한다.
+//   class 1 2                         직업 (0 암살자, 1 창병, 2 궁수)
+//   act 1 1                           동작 (1 평타, 2 강공격, 3 회피, 4 구르기). 달리며 평타 = 대시 공격, 구르며 평타 = 구르기 공격
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,8 +53,14 @@ int main(int argc, char** argv) {
     PlayerWorld world;
     if (argc > 2) world.SetSpawn(atof(argv[2]), argc > 3 ? atof(argv[3]) : 0.0);
     String text, err;
-    if (!ReadText((dir + "/villagers/obstacles.txt").c_str(), &text) || !world.ParseObstacles(text, &err)) {
-        fprintf(stderr, "장애물 파일을 읽을 수 없습니다: %s/villagers/obstacles.txt\n", dir.c_str());
+    const bool game2 = ReadText((dir + "/zones.txt").c_str(), &text);
+    if (game2) {
+        if (!world.ParseStarts(text, &err)) { fprintf(stderr, "zones.txt: %s\n", err.c_str()); return 1; }
+        world.SetDefaultClass(0);
+    }
+    const String obsFile = dir + (game2 ? "/obstacles.txt" : "/villagers/obstacles.txt");
+    if (!ReadText(obsFile.c_str(), &text) || !world.ParseObstacles(text, &err)) {
+        fprintf(stderr, "장애물 파일을 읽을 수 없습니다: %s\n", obsFile.c_str());
         return 1;
     }
     if (!ReadText((dir + "/ground.txt").c_str(), &text) || !world.LoadGround(text, &err)) {
@@ -64,7 +75,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "건물 내부 파일이 이상합니다: %s\n", err.c_str());
         return 1;
     }
-    printf("{\"ready\":true,\"obstacles\":%d}\n", world.ObstacleCount());
+    printf("{\"ready\":true,\"obstacles\":%d,\"game2\":%d}\n", world.ObstacleCount(), game2 ? 1 : 0);
     fflush(stdout);
 
     double time = 0;
@@ -98,6 +109,12 @@ int main(int argc, char** argv) {
             if (sscanf(line, "%*s %d %d", &id, &melee) >= 1) world.Attack(id, melee != 0);
         } else if (strcmp(cmd, "enter") == 0) {
             if (sscanf(line, "%*s %d", &id) == 1) world.Enter(id);
+        } else if (strcmp(cmd, "class") == 0) {
+            int c = 0;
+            if (sscanf(line, "%*s %d %d", &id, &c) == 2) world.SetClass(id, c);
+        } else if (strcmp(cmd, "act") == 0) {
+            int k = 0;
+            if (sscanf(line, "%*s %d %d", &id, &k) == 2) world.Act(id, k);
         } else if (strcmp(cmd, "input") == 0) {
             int fwd = 0, side = 0, run = 0;
             double yaw = 0;

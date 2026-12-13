@@ -53,7 +53,7 @@ bool NextLine(const String& s, size_t* pos, String* line) {
 
 }  // namespace
 
-PlayerWorld::PlayerWorld() : gw_(0), gh_(0), ox_(0), oy_(0), cell_(1), spawnX_(0), spawnY_(0), max_(64), walk_(2.5), run_(5.0) {}
+PlayerWorld::PlayerWorld() : gw_(0), gh_(0), ox_(0), oy_(0), cell_(1), spawnX_(0), spawnY_(0), max_(64), walk_(2.5), run_(5.0), defaultClass_(-1), nextStart_(0) {}
 
 bool PlayerWorld::LoadGround(const String& text, String* error) {
     gw_ = gh_ = 0;
@@ -318,6 +318,7 @@ void PlayerWorld::damagePlayer(Player* t, int damage) {
         t->respawnLeft = kRespawnTime();
         t->fwd = t->side = t->run = 0;
         t->swing = 0;
+        t->act = kActNone;
     }
 }
 
@@ -446,9 +447,16 @@ bool PlayerWorld::Strike(Player* a, double reach, double cosCone, int damage) {
     for (size_t i = 0; i < players_.size(); i++) {
         Player& t = players_[i];
         if (t.id == id || t.dead || RoomAt(t.x, t.y) != zone || fabs(t.z - a->z) > 1.5) continue;   // 같은 방/바깥, 같은 층만
+        if (invulnerable(t)) continue;   // game2: 회피/구르기 중에는 맞지 않는다
         const double dx = t.x - a->x, dy = t.y - a->y, d = sqrt(dx * dx + dy * dy);
         if (d > reach || d < 1e-6) continue;
         if ((dx * fx + dy * fy) / d < cosCone) continue;
+        if (d > 4.0) {   // 멀리 쏘는 공격(궁수): 나무·집·벽에 막히면 못 맞힌다
+            bool blocked = false;
+            const int n = static_cast<int>(d / 0.5);
+            for (int k = 1; k < n && !blocked; k++) blocked = !rayFree(a->x + dx * k / n, a->y + dy * k / n, a->z - a->jumpH);
+            if (blocked) continue;
+        }
         if (d < bestD) { bestD = d; best = &t; }
     }
     for (size_t i = 0; i < enemies_.size(); i++) {
@@ -529,6 +537,10 @@ String PlayerWorld::StateItems() const {
             snprintf(buf, sizeof(buf), ",\"tx\":%.2f,\"ty\":%.2f", ax, ay); out += buf;
         }
         if (p.lastMelee && p.weapon >= 3) out += ",\"mk\":1";   // 총을 든 채 친 평타: 화면은 칼 휘두르는 동작, 전기침 선은 그리지 않는다
+        if (p.cls >= 0) {   // game2: 직업, 지금 동작과 그 번호, 평타 몇 번째, 동작 시작 뒤 지난 시간
+            snprintf(buf, sizeof(buf), ",\"c\":%d,\"ac\":%d,\"ai\":%d,\"cb\":%d,\"at\":%.2f", p.cls, p.act, p.actId, p.combo, p.actT);
+            out += buf;
+        }
         if (p.smoke) out += ",\"sm\":1";
         if (p.stun > 0) out += ",\"st\":1";
         if (p.dead) { snprintf(buf, sizeof(buf), ",\"d\":%d", static_cast<int>(p.respawnLeft * 10 + 0.5)); out += buf; }   // 쓰러져 있으면 다시 나타나기까지 남은 시간(0.1 초 단위)
@@ -717,6 +729,7 @@ bool PlayerWorld::Say(int id, const String& text) {
 
 bool PlayerWorld::Join(int id, const String& name) {
     if (Find(id) || static_cast<int>(players_.size()) >= max_) return false;
+    if (!starts_.empty()) nextStart();   // game2: 네 모서리 시작 자리를 접속 순서대로 돌아가며
     double x = spawnX_, y = spawnY_;
     if (!findSpawn(&x, &y)) return false;
     Player p;
@@ -725,6 +738,7 @@ bool PlayerWorld::Join(int id, const String& name) {
     p.x = x;
     p.y = y;
     p.z = GroundAt(x, y);
+    p.cls = defaultClass_;
     players_.push_back(p);
     return true;
 }
@@ -749,6 +763,172 @@ bool PlayerWorld::SetInput(int id, int fwd, int side, int run, double yaw) {
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------
+// game2 (PvP 파밍 게임): 직업 3종과 동작. 시간은 tools/make_game2_rigs.js 의 동작 길이와 맞춘다
+
+const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
+    //  길이, 판정 시각(-1 없음), 가는 거리, 닿는 거리, 앞쪽 cos, 피해, 무적 시작, 무적 끝
+    static const ActSpec kNone = {0, -1, 0, 0, 0, 0, 0, 0};
+    static const ActSpec kTable[kClasses][kActKinds] = {
+        {   // 암살자: 단검 2연타, 회전 베기, 두 걸음 달려 들어가는 대시 공격
+            kNone,
+            {0.50, 0.22, 0.30, 1.9, 0.50, 10, 0, 0},     // 평타 (1타/2타)
+            {1.10, 0.50, 0.00, 2.3, -1.0, 18, 0, 0},     // 강공격: 한 바퀴 돌며 벤다 (사방)
+            {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},   // 회피
+            {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},   // 구르기
+            {1.00, 0.72, 1.85, 2.0, 0.60, 14, 0, 0},     // 대시 공격
+            {0.95, 0.65, 3.50, 2.0, 0.50, 12, 0.00, 0.45},  // 구르기 공격
+        },
+        {   // 창병: 찌르기, 쓸어 치기, 내지르기
+            kNone,
+            {0.80, 0.35, 0.30, 2.9, 0.85, 9, 0, 0},
+            {1.30, 0.75, 0.00, 3.0, 0.00, 16, 0, 0},
+            {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},
+            {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},
+            {0.90, 0.50, 2.50, 3.0, 0.80, 12, 0, 0},
+            {1.00, 0.70, 3.50, 3.0, 0.80, 10, 0.00, 0.45},
+        },
+        {   // 궁수: 연발 석궁(가까운 거리), 특대궁(먼 거리, 오래 당긴다)
+            kNone,
+            {0.90, 0.30, 0.00, 15.0, 0.97, 8, 0, 0},
+            {2.40, 1.45, 0.00, 40.0, 0.985, 30, 0, 0},
+            {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},
+            {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},
+            {0.90, 0.50, 2.50, 12.0, 0.95, 7, 0, 0},
+            {1.00, 0.70, 3.50, 12.0, 0.95, 7, 0.00, 0.45},
+        },
+    };
+    if (cls < 0 || cls >= kClasses || act <= 0 || act >= kActKinds) return kNone;
+    return kTable[cls][act];
+}
+
+const char* PlayerWorld::ActClip(int cls, int act, int combo) {
+    switch (act) {
+        case kActAttack: return cls == 0 ? (combo % 2 ? "Attack2" : "Attack1") : "Attack";
+        case kActHeavy: return "HeavyAttack";
+        case kActDodge: return "Dodge";
+        case kActRoll: return "Roll";
+        case kActDash: return "DashAttack";
+        case kActRollAttack: return "RollAttack";
+        default: return "";
+    }
+}
+
+bool PlayerWorld::SetClass(int id, int cls) {
+    Player* p = Find(id);
+    if (!p || cls < 0 || cls >= kClasses) return false;
+    p->cls = cls;
+    p->act = kActNone;
+    return true;
+}
+
+bool PlayerWorld::ParseStarts(const String& text, String* error) {
+    starts_.clear();
+    nextStart_ = 0;
+    size_t pos = 0;
+    String line;
+    while (NextLine(text, &pos, &line)) {
+        if (strncmp(line.c_str(), "start ", 6) != 0) continue;
+        char nm[32];
+        double x, y;
+        if (sscanf(line.c_str() + 6, "%31s %lf %lf", nm, &x, &y) != 3) { if (error) *error = "start 줄이 이상합니다: " + line; return false; }
+        starts_.push_back(x);
+        starts_.push_back(y);
+    }
+    return true;
+}
+
+void PlayerWorld::nextStart() {
+    const int n = StartCount();
+    if (n <= 0) return;
+    const int k = nextStart_ % n;
+    nextStart_++;
+    SetSpawn(starts_[static_cast<size_t>(k) * 2], starts_[static_cast<size_t>(k) * 2 + 1]);
+}
+
+bool PlayerWorld::invulnerable(const Player& p) const {
+    if (p.act == kActNone || p.cls < 0) return false;
+    const ActSpec& s = SpecOf(p.cls, p.act);
+    return s.invTo > 0 && p.actT >= s.invFrom && p.actT < s.invTo;
+}
+
+bool PlayerWorld::Act(int id, int act) {
+    Player* p = Find(id);
+    if (!p || p->dead || p->stun > 0 || p->cls < 0 || act < kActAttack || act > kActRoll) return false;
+    int k = act;
+    bool chain = false;
+    if (k == kActAttack) {
+        if (p->act == kActRoll && p->actT < p->actLen * 0.8) k = kActRollAttack;                 // 구르는 중에 치면 구르기 공격
+        else if (p->act == kActAttack && p->actT >= p->actLen * 0.55) chain = true;               // 평타 이어 치기 (암살자 1타 -> 2타)
+        else if (p->act != kActNone) return false;
+        else if (p->run && p->fwd > 0) k = kActDash;                                              // 달리면서 치면 대시 공격
+    } else if (p->act != kActNone) {
+        return false;
+    }
+    if ((k == kActDodge || k == kActRoll) && p->actCd > 0) return false;
+    const ActSpec& s = SpecOf(p->cls, k);
+    const double fx = sin(p->inYaw), fy = -cos(p->inYaw), rx = -cos(p->inYaw), ry = -sin(p->inYaw);
+    double dx = fx, dy = fy;
+    if (k == kActDodge) {   // 회피: 옆 입력이 있으면 그쪽으로, 없으면 뒤로
+        if (p->side != 0) { dx = rx * p->side; dy = ry * p->side; } else { dx = -fx; dy = -fy; }
+    } else if (k == kActRoll && (p->fwd != 0 || p->side != 0)) {   // 구르기: 누르고 있는 방향으로
+        dx = fx * p->fwd + rx * p->side; dy = fy * p->fwd + ry * p->side;
+        const double n = sqrt(dx * dx + dy * dy);
+        dx /= n; dy /= n;
+    } else if (k == kActRollAttack) {   // 구르던 방향 그대로
+        dx = p->actDx; dy = p->actDy;
+    }
+    p->combo = chain ? p->combo + 1 : 0;
+    p->act = k;
+    p->actId++;
+    p->actT = 0;
+    p->actLen = s.len;
+    p->actDx = dx; p->actDy = dy;
+    p->actDist = s.dist;
+    p->actYaw = atan2(dx, -dy);
+    p->actHit = s.hitAt < 0;
+    if (k == kActDodge || k == kActRoll) p->actCd = s.len + 0.35;
+    if (s.hitAt >= 0) p->atkId++;
+    return true;
+}
+
+void PlayerWorld::stepAct(Player& p, size_t i, double dt) {
+    const ActSpec& s = SpecOf(p.cls, p.act);
+    const double t0 = p.actT, t1 = t0 + dt < p.actLen ? t0 + dt : p.actLen;
+    if (p.actDist > 0 && p.actLen > 0) {   // 미끄러져 간다: 처음에 빠르고 끝에서 느려진다 (진행 u(2-u))
+        const double u0 = t0 / p.actLen, u1 = t1 / p.actLen, f = u1 * (2 - u1) - u0 * (2 - u0);
+        moveBy(i, p.actDx * p.actDist * f, p.actDy * p.actDist * f);
+    }
+    p.actT = t1;
+    if (!p.actHit && t1 >= s.hitAt) {
+        p.actHit = true;
+        Strike(&players_[i], s.reach, s.cosCone, s.damage);
+    }
+    if (t1 >= p.actLen) { p.act = kActNone; p.actT = 0; }
+}
+
+void PlayerWorld::moveBy(size_t i, double vx, double vy) {
+    Player& p = players_[i];
+    double x = p.x + vx, y = p.y + vy;
+    const double zb = p.z - p.jumpH;   // 발 밑 면의 높이 (점프 높이는 뺀다)
+    for (int it = 0; it < 2; it++) {   // 겹친 것이 둘이어도 밀려 나오도록 두 번
+        for (size_t k = 0; k < obs_.size(); k++) PushOut(&x, &y, obs_[k].x, obs_[k].y, obs_[k].r + kBody);
+        for (size_t k = 0; k < walls_.size(); k++)
+            if (WallActive(walls_[k], zb)) PushOutSeg(&x, &y, walls_[k], kBody);
+        for (size_t k = 0; k < players_.size(); k++)
+            if (k != i && !players_[k].dead && fabs(players_[k].z - players_[k].jumpH - zb) < 1.5) PushOut(&x, &y, players_[k].x, players_[k].y, kPlayerGap);
+        for (size_t k = 0; k < external_.size(); k++) PushOut(&x, &y, external_[k].x, external_[k].y, external_[k].r);
+    }
+    if (SurfaceAt(x, y, zb) >= kMinGround) {
+        p.x = x;
+        p.y = y;
+    } else if (SurfaceAt(p.x + vx, p.y, zb) >= kMinGround && isFree(p.x + vx, p.y, p.id, 0, zb)) {   // 물가/난간: 한 축씩만 가 본다
+        p.x += vx;
+    } else if (SurfaceAt(p.x, p.y + vy, zb) >= kMinGround && isFree(p.x, p.y + vy, p.id, 0, zb)) {
+        p.y += vy;
+    }
+}
+
 void PlayerWorld::Step(double dt) {
     stepEnemies(dt);
     stepEffects(dt);
@@ -760,7 +940,8 @@ void PlayerWorld::Step(double dt) {
             if (p.respawnLeft <= 0) {
                 double x = spawnX_, y = spawnY_;
                 p.x = -1e9;   // 자기 자신에게 막히지 않게 잠시 치워 둔다
-                if (!randomSpawn(p.id, &x, &y) && !findSpawn(&x, &y)) { x = spawnX_; y = spawnY_; }
+                if (!starts_.empty()) { nextStart(); x = spawnX_; y = spawnY_; if (!findSpawn(&x, &y)) { x = spawnX_; y = spawnY_; } }   // game2: 시작 자리 중 하나에서
+                else if (!randomSpawn(p.id, &x, &y) && !findSpawn(&x, &y)) { x = spawnX_; y = spawnY_; }
                 p.x = x; p.y = y; p.z = GroundAt(x, y);
                 p.jumpH = 0; p.jumpV = 0; p.hp = kMaxHp; p.dead = false; p.respawnLeft = 0; p.sinceHit = 99;
             }
@@ -784,31 +965,18 @@ void PlayerWorld::Step(double dt) {
         }
         if (p.sayLeft > 0) { p.sayLeft -= dt; if (p.sayLeft <= 0) { p.sayLeft = 0; p.say.clear(); } }
         if (p.stun > 0) { p.stun -= dt; p.fwd = p.side = p.run = 0; }
-        if (p.fwd != 0 || p.side != 0) {
+        if (p.actCd > 0) p.actCd -= dt;
+        if (p.act != kActNone && p.cls >= 0) {   // game2 동작 중: 입력 대신 동작이 몸을 옮긴다
+            if (p.act == kActRoll || p.act == kActRollAttack) p.yaw = p.actYaw;
+            stepAct(p, i, dt);
+        } else if (p.fwd != 0 || p.side != 0) {
             const double fx = sin(p.yaw), fy = -cos(p.yaw), rx = -cos(p.yaw), ry = -sin(p.yaw);
             double vx = fx * p.fwd + rx * p.side, vy = fy * p.fwd + ry * p.side;
             const double n = sqrt(vx * vx + vy * vy);
             const double step = (p.run ? run_ : walk_) * dt;
             vx = vx / n * step;
             vy = vy / n * step;
-            double x = p.x + vx, y = p.y + vy;
-            const double zb = p.z - p.jumpH;   // 발 밑 면의 높이 (점프 높이는 뺀다)
-            for (int it = 0; it < 2; it++) {   // 겹친 것이 둘이어도 밀려 나오도록 두 번
-                for (size_t k = 0; k < obs_.size(); k++) PushOut(&x, &y, obs_[k].x, obs_[k].y, obs_[k].r + kBody);
-                for (size_t k = 0; k < walls_.size(); k++)
-                    if (WallActive(walls_[k], zb)) PushOutSeg(&x, &y, walls_[k], kBody);
-                for (size_t k = 0; k < players_.size(); k++)
-                    if (k != i && !players_[k].dead && fabs(players_[k].z - players_[k].jumpH - zb) < 1.5) PushOut(&x, &y, players_[k].x, players_[k].y, kPlayerGap);
-                for (size_t k = 0; k < external_.size(); k++) PushOut(&x, &y, external_[k].x, external_[k].y, external_[k].r);
-            }
-            if (SurfaceAt(x, y, zb) >= kMinGround) {
-                p.x = x;
-                p.y = y;
-            } else if (SurfaceAt(p.x + vx, p.y, zb) >= kMinGround && isFree(p.x + vx, p.y, p.id, 0, zb)) {   // 물가/난간: 한 축씩만 가 본다
-                p.x += vx;
-            } else if (SurfaceAt(p.x, p.y + vy, zb) >= kMinGround && isFree(p.x, p.y + vy, p.id, 0, zb)) {
-                p.y += vy;
-            }
+            moveBy(i, vx, vy);
         }
         if (p.jumpV != 0 || p.jumpH > 0) {   // 점프: 위로 던져 올리고 중력으로 떨어진다 (이동은 공중에서도 그대로)
             p.jumpV -= kGravity() * dt;
@@ -827,6 +995,22 @@ void PlayerWorld::Step(double dt) {
 Players::Players() : spawner_(NULL), next_(NULL), time_(0), haveHand_(false) { hand_[0] = hand_[1] = hand_[2] = 0; }
 
 bool Players::LoadPuppet(const String& text) {
+    Puppet pu;
+    if (!parsePuppet(text, &pu)) return false;
+    puppet_ = pu;
+    return true;
+}
+
+bool Players::LoadClassPuppet(int cls, const String& text, const String& partDir) {
+    if (cls < 0 || cls >= PlayerWorld::kClasses) return false;
+    Puppet pu;
+    if (!parsePuppet(text, &pu)) return false;
+    classPuppet_[cls] = pu;
+    classDir_[cls] = partDir;
+    return true;
+}
+
+bool Players::parsePuppet(const String& text, Puppet* out) {
     Puppet pu;
     size_t pos = 0;
     PuppetClip* cur = NULL;
@@ -860,18 +1044,26 @@ bool Players::LoadPuppet(const String& text) {
         need--;
     }
     if (pu.parts <= 0 || pu.clips.empty() || need != 0) return false;
-    puppet_ = pu;
+    *out = pu;
     return true;
 }
 
-bool Players::puppetPose(const PuppetClip& c, double t, int part, double* o) const {
-    double f = fmod(t / c.length, 1.0);
-    if (f < 0) f += 1.0;
+bool Players::puppetPose(const Puppet& pu, const PuppetClip& c, double t, bool loop, int part, double* o) const {
+    double f;
+    if (loop) {
+        f = fmod(t / c.length, 1.0);
+        if (f < 0) f += 1.0;
+    } else {   // 한 번만 하는 동작: 끝에서 멈춘다 (마지막 프레임에서 첫 프레임으로 넘어가지 않게)
+        f = t / c.length;
+        if (f < 0) f = 0;
+        if (f > 0.9999) f = 0.9999;
+    }
     f *= c.frames;
-    const int i0 = static_cast<int>(f) % c.frames, i1 = (i0 + 1) % c.frames;
+    int i0 = static_cast<int>(f) % c.frames, i1 = (i0 + 1) % c.frames;
+    if (!loop && i1 == 0) i1 = i0;
     const double u = f - floor(f);
-    const double* a = &c.data[(static_cast<size_t>(i0) * puppet_.parts + part) * 7];
-    const double* b = &c.data[(static_cast<size_t>(i1) * puppet_.parts + part) * 7];
+    const double* a = &c.data[(static_cast<size_t>(i0) * pu.parts + part) * 7];
+    const double* b = &c.data[(static_cast<size_t>(i1) * pu.parts + part) * 7];
     for (int k = 0; k < 3; k++) o[k] = a[k] + (b[k] - a[k]) * u;
     const double dot = a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6], sg = dot < 0 ? -1.0 : 1.0;
     double n = 0;
@@ -884,20 +1076,27 @@ bool Players::puppetPose(const PuppetClip& c, double t, int part, double* o) con
 void Players::posePuppet(Engine& e, Player* p, double dt) {
     const double vx = dt > 1e-6 ? (p->x - p->lastX) / dt : 0, vy = dt > 1e-6 ? (p->y - p->lastY) / dt : 0;
     p->lastX = p->x; p->lastY = p->y;
-    const double speed = sqrt(vx * vx + vy * vy), vf = vx * sin(p->yaw) + vy * -cos(p->yaw);
-    const char* want = (p->dead || speed < 0.4) ? "Idle" : (speed < 3.5 ? "Walk" : "Run");
-    const PuppetClip* clip = &puppet_.clips[0];
-    for (size_t i = 0; i < puppet_.clips.size(); i++) if (puppet_.clips[i].name == want) clip = &puppet_.clips[i];
+    double speed = sqrt(vx * vx + vy * vy);
+    const double vf = vx * sin(p->yaw) + vy * -cos(p->yaw);
+    const bool game2 = p->cls >= 0 && p->cls < PlayerWorld::kClasses && classPuppet_[p->cls].parts > 0;
+    const Puppet& pu = game2 ? classPuppet_[p->cls] : puppet_;
+    const bool acting = game2 && p->act != PlayerWorld::kActNone && !p->dead;
+    const char* want = acting ? PlayerWorld::ActClip(p->cls, p->act, p->combo) : ((p->dead || speed < 0.4) ? "Idle" : (speed < 3.5 ? "Walk" : "Run"));
+    if (acting) speed = 0;
+    const PuppetClip* clip = &pu.clips[0];
+    for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == want) clip = &pu.clips[i];
     p->animT += (vf < -0.2 && speed >= 0.4 ? -dt : dt);   // 뒤로 걸을 때는 거꾸로 재생
-    dhQuat base = dhQuat::FromAxisAngle(static_cast<float>(p->yaw), dhVector(0, 0, 1));
+    // game2 인형은 앞이 GLB -Z (엔진 +Y) 로 만들어져 있어 반 바퀴 돌린다
+    dhQuat base = dhQuat::FromAxisAngle(static_cast<float>(p->yaw + (game2 ? 3.14159265358979 : 0.0)), dhVector(0, 0, 1));
     double lift = 0;
     if (p->dead) { base = base * dhQuat::FromAxisAngle(1.5707963f, dhVector(1, 0, 0)); lift = 0.2; }   // 쓰러지면 눕는다
     haveHand_ = false;
-    for (int k = 0; k < puppet_.parts; k++) {
+    for (int k = 0; k < pu.parts && k <= static_cast<int>(p->partModels.size()); k++) {
         const Handle h = e.Find(k == 0 ? p->model : p->partModels[static_cast<size_t>(k - 1)]);
         if (h.slot < 0) continue;
         double o[7];
-        puppetPose(*clip, p->animT, k, o);
+        if (acting) puppetPose(pu, *clip, p->actT, false, k, o);
+        else puppetPose(pu, *clip, p->animT, true, k, o);
         // GLB 좌표(위 +Y, 앞 +Z) -> 엔진 좌표(위 +Z, 앞 -Y): (x, y, z) -> (x, -z, y)
         const dhVector t = base.Rotate(dhVector(static_cast<float>(o[0]), static_cast<float>(-o[2]), static_cast<float>(o[1])));
         const dhQuat q = base * dhQuat(static_cast<float>(o[3]), static_cast<float>(-o[5]), static_cast<float>(o[4]), static_cast<float>(o[6]));
@@ -919,16 +1118,17 @@ struct SpawnBatch {   // 범위 안의 모델 추가/제거를 한 번의 재구
 };
 }  // namespace
 
-bool Players::Join(int id, const String& name) {
-    if (!world_.Join(id, name)) return false;
-    SpawnBatch batch(spawner_);
+bool Players::addBody(Player* p) {
     String model;
     Array<String> parts;
-    if (spawner_ && puppet_.parts > 0 && spawner_->UsesPuppet()) {   // 마디 인형: 몸을 마디 모델들로 올린다
+    const bool game2 = p->cls >= 0 && p->cls < PlayerWorld::kClasses && classPuppet_[p->cls].parts > 0;
+    const Puppet& pu = game2 ? classPuppet_[p->cls] : puppet_;
+    if (spawner_ && pu.parts > 0 && (game2 || spawner_->UsesPuppet())) {   // 마디 인형: 몸을 마디 모델들로 올린다
         bool ok = true;
-        for (int k = 0; k < puppet_.parts && ok; k++) {
-            char file[48];
-            snprintf(file, sizeof(file), "human_parts/p%d.glb", k);
+        for (int k = 0; k < pu.parts && ok; k++) {
+            char file[96];
+            if (game2) snprintf(file, sizeof(file), "%sp%d.glb", classDir_[p->cls].c_str(), k);
+            else snprintf(file, sizeof(file), "human_parts/p%d.glb", k);
             String name;
             if (!spawner_->AddPart(file, &name)) { ok = false; break; }
             if (k == 0) model = name; else parts.push_back(name);
@@ -936,15 +1136,32 @@ bool Players::Join(int id, const String& name) {
         if (!ok) {
             if (!model.empty()) spawner_->RemoveModel(model);
             for (size_t k = 0; k < parts.size(); k++) spawner_->RemoveModel(parts[k]);
-            world_.Leave(id);
             return false;
         }
-    } else if (spawner_ && !spawner_->AddModel(id, &model)) {
-        world_.Leave(id);
+    } else if (spawner_ && !spawner_->AddModel(p->id, &model)) {
         return false;
     }
+    p->model = model;
+    p->partModels = parts;
+    p->weaponShown = -1;
+    attachFighter(p);
+    return true;
+}
+
+void Players::removeBody(Player* p) {
+    for (size_t k = 0; spawner_ && k < p->partModels.size(); k++) spawner_->RemoveModel(p->partModels[k]);
+    if (spawner_ && !p->model.empty()) spawner_->RemoveModel(p->model);
+    if (spawner_ && !p->armModel.empty()) spawner_->RemoveModel(p->armModel);
+    if (spawner_ && !p->weaponModel.empty()) spawner_->RemoveModel(p->weaponModel);
+    p->model.clear(); p->partModels.clear(); p->armModel.clear(); p->weaponModel.clear();
+    p->weaponShown = -1;
+}
+
+bool Players::Join(int id, const String& name) {
+    if (!world_.Join(id, name)) return false;
+    SpawnBatch batch(spawner_);
     Player* p = world_.Find(id);
-    if (p) { p->model = model; p->partModels = parts; attachFighter(p); }
+    if (!p || !addBody(p)) { world_.Leave(id); return false; }
     return true;
 }
 
@@ -993,6 +1210,19 @@ bool Players::Command(const String& line) {
         if (sscanf(line.c_str(), "%*s %d %d", &id, &melee) >= 1) return world_.Attack(id, melee != 0);
     } else if (strcmp(cmd, "enter") == 0) {
         if (sscanf(line.c_str(), "%*s %d", &id) == 1) return world_.Enter(id);
+    } else if (strcmp(cmd, "class") == 0) {   // game2: 직업을 바꾸면 몸(마디 인형)도 바꿔 올린다
+        int c = 0;
+        if (sscanf(line.c_str(), "%*s %d %d", &id, &c) == 2) {
+            Player* p = world_.Find(id);
+            if (!p || p->cls == c) return p != NULL;
+            if (!world_.SetClass(id, c)) return false;
+            SpawnBatch batch(spawner_);
+            removeBody(p);
+            return addBody(p);
+        }
+    } else if (strcmp(cmd, "act") == 0) {
+        int k = 0;
+        if (sscanf(line.c_str(), "%*s %d %d", &id, &k) == 2) return world_.Act(id, k);
     }
     return false;
 }
@@ -1005,7 +1235,7 @@ void Players::OnStart(Engine& e) {
 // 모델은 GLB 좌표(앞 +Z, 위 +Y)로 만들어 엔진에서는 앞 -Y, 위 +Z 가 된다. 팔은 어깨가 원점이고 아래로 늘어진 모양, 무기는 쥐는 자리가 원점이다.
 // 팔/무기 모델을 올리고 바꾸는 일은 엔진이 도는 중(OnTick)이 아니라 접속/명령을 받을 때만 한다.
 void Players::attachFighter(Player* p) {
-    if (!spawner_ || !p) return;
+    if (!spawner_ || !p || p->cls >= 0) return;   // game2 인형은 무기를 손 마디에 들고 있다
     if (p->armModel.empty() && !spawner_->UsesOwnArm()) spawner_->AddPart("arm.glb", &p->armModel);
     if (p->weaponShown != p->weapon) {
         if (!p->weaponModel.empty()) spawner_->RemoveModel(p->weaponModel);
@@ -1050,7 +1280,7 @@ void Players::OnTick(Engine& e, double time, double dt) {
         if (h.slot < 0) continue;   // 모델이 아직 엔진에 등록되기 전
         if (!p.partModels.empty()) {   // 마디 인형: 마디마다 동작 표대로
             posePuppet(e, world_.Find(p.id), dt);
-            poseFighter(e, world_.Find(p.id));
+            if (p.cls < 0) poseFighter(e, world_.Find(p.id));
             continue;
         }
         e.SetPose(h, dhPose(dhVector(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)),

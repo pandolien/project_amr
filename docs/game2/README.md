@@ -67,3 +67,32 @@ node tools/make_game2_characters.js     # Data/Object/game2/chars/ 아래에 다
 - 편집 페이지에서 고친 내용(JSON)을 `chars/anim_edits.json` 으로 저장하고 `node tools/make_game2_rigs.js` 를 다시 돌리면, 그 동작만 고친 값으로 바뀐 glb/엔진 파일이 나온다.
   형식: `{ "캐릭터": { "동작": { "len": 초, "interp": "ease|spline|linear", "keys": [[시각, 자세], ...] } } }`
 - 보간: ease (키마다 부드럽게 멈춤, 기본), spline (키를 지나는 Catmull-Rom 곡선), linear (직선).
+
+## 엔진에서 테스트하기 (run.bat --game2)
+
+```bat
+run.bat --game2            :: 3D 창(simul_main --game2 --serve 9000) + 웹 서버(--game2 --connect) 를 같이 켠다
+run.bat --game2 --web      :: 3D 창 없이 웹 서버만 (village_server Data/Object/game2)
+```
+
+```bash
+./run.sh --game2           # 우분투도 같다
+```
+
+브라우저에서 `http://localhost:8080` 에 들어가 이름과 직업을 고른다. 같은 네트워크의 다른 컴퓨터는 `http://<이 컴퓨터 주소>:8080`.
+접속자는 3D 창에도 직업 마디 인형(`chars/<이름>_parts/`)으로 올라와 같은 동작을 한다.
+
+| 조작 | 동작 |
+|---|---|
+| WASD, Shift | 걷기, 달리기 |
+| 마우스 (화면 클릭) | 시점 |
+| 좌클릭 / F | 평타. 달리면서 누르면 대시 공격, 구르는 중에 누르면 구르기 공격. 암살자는 이어 누르면 1타 → 2타 |
+| 우클릭 / R | 강공격 |
+| Space | 구르기 (무적 구간 있음) |
+| Q | 회피 (옆으로, 옆 입력이 없으면 뒤로. 무적 구간 있음) |
+| 1 · 2 · 3 | 직업 바꾸기 (암살자, 창병, 궁수) |
+
+- 시작 자리: `zones.txt` 의 start 네 곳(모서리)을 접속 순서대로 돌아가며 쓴다. 쓰러지면 3 초 뒤 다음 시작 자리에서 다시 나타난다.
+- 판정은 서버(`Core/src/CSimul/Players.cpp` 의 `PlayerWorld::SpecOf`)가 한다: 직업·동작마다 길이, 판정 시각, 가는 거리, 닿는 거리, 앞쪽 각도, 피해, 무적 구간. 궁수의 먼 공격은 나무·집에 막힌다.
+- 동작 길이는 `tools/make_game2_rigs.js` 의 동작 길이와 맞춘다. 대시 공격의 앞으로 가는 거리는 서버가 캐릭터를 옮기고, 엔진 표(`_anim.txt`)와 웹은 제자리 동작으로 재생한다.
+- 아직 없는 것: Day1/Day2 시간, 위치 공개, 상자·보스, 화살이 날아가는 모습. 지금은 작은 지도에 모두의 위치가 늘 보인다 (테스트용).

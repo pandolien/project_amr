@@ -3,6 +3,8 @@
 //   cd web && npm install && node server.js
 //   node server.js --port 8080 --max 30 --server ../build/bin/village_server --data ../Data/Object
 //   node server.js --connect 127.0.0.1:9000        (엔진과 연동: simul_main --serve 9000 이 켜져 있어야 한다)
+//   node server.js --game2 [--connect 127.0.0.1:9000]   PvP 파밍 게임(game2) 화면: game2 맵, 직업 3종(암살자/창병/궁수)과 동작
+//                                                      (엔진은 simul_main --game2 --serve 9000, 엔진 없이면 village_server Data/Object/game2)
 //
 // 두 가지 방식: --connect 면 데스크톱 앱(simul_main)의 엔진이 접속자를 움직이고 이 화면에도 보인다(접속자가 엔진의 오브젝트).
 // 아니면 화면 없는 village_server 를 직접 띄운다 (엔진 없음, 웹 접속만 시험할 때).
@@ -29,7 +31,9 @@ const PORT = parseInt(arg('port', '8080'), 10);
 const HOST = arg('host', '0.0.0.0');
 const MAX = Math.max(1, Math.min(60, parseInt(arg('max', '30'), 10)));
 const CONNECT = arg('connect', '');   // 예: 127.0.0.1:9000
-const DATA = path.resolve(arg('data', path.join(__dirname, '..', 'Data', 'Object')));
+const GAME2 = process.argv.indexOf('--game2') >= 0;
+const OBJ = path.join(__dirname, '..', 'Data', 'Object');
+const DATA = path.resolve(arg('data', GAME2 ? path.join(OBJ, 'game2') : OBJ));
 const BIN = path.resolve(arg('server', path.join(__dirname, '..', 'build', 'bin', 'village_server' + (process.platform === 'win32' ? '.exe' : ''))));
 const TICK_MS = 50;
 const PUBLIC = path.join(__dirname, 'public');
@@ -46,7 +50,12 @@ function resolveUnder(root, rel) {
 function fileFor(url) {
   let u;
   try { u = decodeURIComponent(url.split('?')[0]); } catch (e) { return null; }
-  if (u === '/') u = '/index.html';
+  if (u === '/') u = GAME2 ? '/game2.html' : '/index.html';
+  if (GAME2) {   // game2: 맵과 직업 캐릭터 (마디 계층 + 동작)
+    if (u === '/assets/game2_map.glb') return path.join(DATA, 'game2_map.glb');
+    const cm = /^\/assets\/chars\/(assassin|spearman|archer)_rig\.glb$/.exec(u);
+    if (cm) return path.join(DATA, 'chars', cm[1] + '_rig.glb');
+  }
   if (u.startsWith('/three/')) return resolveUnder(THREE, u.slice(7));
   if (u === '/assets/factory_map.glb') return path.join(DATA, 'factory_map.glb');
   if (u === '/assets/layout.txt') return path.join(DATA, 'villagers', 'layout.txt');
@@ -195,6 +204,16 @@ wss.on('connection', function (ws, req) {
       if (now - (c.lastAttack || 0) < 250) return;
       c.lastAttack = now;
       toChild('attack ' + c.id + (m.melee ? ' 1' : ''));   // melee: 총을 든 채로 평타(검)를 친다
+    } else if (m.type === 'class' && c.id) {   // game2: 직업 0 암살자, 1 창병, 2 궁수
+      const k = Math.floor(Number(m.c));
+      if (k >= 0 && k <= 2) toChild('class ' + c.id + ' ' + k);
+    } else if (m.type === 'act' && c.id) {   // game2: 1 평타, 2 강공격, 3 회피, 4 구르기 (서버가 쿨다운과 동작 중인지를 본다)
+      const now = Date.now();
+      if (now - (c.lastAct || 0) < 120) return;
+      const k = Math.floor(Number(m.k));
+      if (k < 1 || k > 4) return;
+      c.lastAct = now;
+      toChild('act ' + c.id + ' ' + k);
     } else if (m.type === 'enter' && c.id) {   // 문 앞에서 B: 건물에 들어가고 나온다 (0.4 초에 한 번까지)
       const now = Date.now();
       if (now - (c.lastEnter || 0) < 400) return;
@@ -241,5 +260,5 @@ else {
   }, TICK_MS);
 }
 httpServer.listen(PORT, HOST, function () {
-  console.log('마을 웹 서버: http://localhost:' + PORT + '  (같은 네트워크: http://<이 컴퓨터 주소>:' + PORT + ', 최대 ' + MAX + '명)');
+  console.log((GAME2 ? 'game2 웹 서버' : '마을 웹 서버') + ': http://localhost:' + PORT + '  (같은 네트워크: http://<이 컴퓨터 주소>:' + PORT + ', 최대 ' + MAX + '명)');
 });

@@ -495,10 +495,10 @@ function buildCharacter(name, parts, stance, clips) {
     for (let f = 0; f <= nf; f++) {
       const t = Math.min(clip.len, f / FPS * (clip.len * FPS / nf));
       times.push(t);
-      const L = localPoses(samplePose(clip, stance, t), hasBow);
+      const P = samplePose(clip, stance, t), L = localPoses(P, hasBow);
       names.forEach((j) => { rot[j].push(...gQ(L[j].q)); tra[j].push(...gV(L[j].t)); });
-      if (f < nf) {   // 엔진 표: 마디마다 (지금 월드) * (서 있는 월드)^-1
-        const W = worldPoses(L, names), row = [];
+      if (f < nf) {   // 엔진 표: 마디마다 (지금 월드) * (서 있는 월드)^-1. 앞으로 가는 거리(rootT 의 y)는 빼고 제자리 동작으로 (이동은 게임 서버가 한다)
+        const W = worldPoses(P.rootT[1] ? localPoses({ ...P, rootT: [P.rootT[0], 0, P.rootT[2]] }, hasBow) : L, names), row = [];
         for (const j of names) { const R = tMul(W[j], tInv(restW[j])); row.push(...gV(R.t), ...gQ(qNorm(R.q))); }
         table.push(row.map((v) => v.toFixed(4)).join(' '));
       }

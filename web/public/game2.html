@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>PvP 파밍 게임 (테스트)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #a9c8e0; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  canvas { display: block; }
+  #join { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(30, 36, 48, .55); z-index: 10; }
+  #join .card { background: #fbf8f2; border-radius: 16px; padding: 26px 30px; box-shadow: 0 10px 34px rgba(0, 0, 0, .3); text-align: center; color: #3a3228; width: min(560px, 90vw); }
+  #join h1 { margin: 0 0 4px; font-size: 22px; }
+  #join p { margin: 0 0 14px; font-size: 13px; opacity: .8; }
+  #join input { font: inherit; padding: 9px 12px; border: 1px solid #d8ccb8; border-radius: 10px; width: 180px; text-align: center; }
+  #classes { display: flex; gap: 10px; margin: 14px 0; }
+  #classes button { flex: 1; font: inherit; padding: 12px 8px; border: 2px solid #e2d6c2; border-radius: 12px; background: #fff; cursor: pointer; color: #3a3228; text-align: left; }
+  #classes button b { display: block; font-size: 16px; margin-bottom: 4px; }
+  #classes button span { font-size: 12px; opacity: .8; line-height: 1.45; }
+  #classes button.on { border-color: #b5562e; background: #fff4ea; }
+  #go { font: inherit; padding: 10px 26px; border: 0; border-radius: 10px; background: #b5562e; color: #fff; cursor: pointer; font-weight: 600; }
+  #msg { margin-top: 10px; font-size: 13px; color: #c0392b; min-height: 1em; }
+  #hud { position: fixed; left: 12px; top: 12px; padding: 8px 12px; border-radius: 12px; background: rgba(20, 22, 28, .62); color: #fff; font-size: 12px; line-height: 1.7; z-index: 5; pointer-events: none; max-width: 46vw; }
+  #hud b { color: #ffd08a; }
+  #hpbar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); width: 280px; height: 20px; border-radius: 10px; background: rgba(20, 20, 26, .7); z-index: 5; pointer-events: none; overflow: hidden; }
+  #hpfill { height: 100%; width: 100%; background: linear-gradient(#ff8a7a, #d8443a); transition: width .15s; }
+  #hptext { position: absolute; inset: 0; text-align: center; line-height: 20px; color: #fff; font-size: 12px; font-weight: 700; }
+  #flash { position: fixed; inset: 0; background: radial-gradient(transparent 45%, rgba(210, 30, 30, .55)); opacity: 0; transition: opacity .12s; z-index: 4; pointer-events: none; }
+  #map { position: fixed; right: 12px; top: 12px; width: 180px; height: 180px; border-radius: 10px; z-index: 5; pointer-events: none; box-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
+  #hint { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; background: rgba(20, 24, 32, .75); color: #fff; font-size: 13px; z-index: 5; pointer-events: none; }
+  #dead { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); color: #fff; font-size: 26px; font-weight: 800; text-shadow: 0 2px 8px #000; z-index: 6; pointer-events: none; }
+  #log { position: fixed; left: 12px; bottom: 14px; width: min(340px, 40vw); z-index: 5; pointer-events: none; font-size: 13px; line-height: 1.5; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
+  #log div { background: rgba(20, 24, 32, .55); border-radius: 10px; padding: 3px 9px; margin-top: 3px; width: fit-content; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="join">
+  <div class="card">
+    <h1>PvP 파밍 게임 · 테스트</h1>
+    <p>이름과 직업을 고르고 들어가세요. 네 모서리 중 한 곳에서 시작합니다 (들어간 뒤에도 1·2·3 으로 직업을 바꿀 수 있어요).</p>
+    <input id="name" maxlength="12" placeholder="이름" autofocus>
+    <div id="classes">
+      <button data-c="0" class="on"><b>암살자</b><span>근접. 단검 2연타, 회전 베기. 빠른 대시 공격</span></button>
+      <button data-c="1"><b>창병</b><span>중거리. 긴 찌르기, 쓸어 치기</span></button>
+      <button data-c="2"><b>궁수</b><span>원거리. 연발 석궁(평타), 특대궁(강공격, 아주 멀리)</span></button>
+    </div>
+    <button id="go">들어가기</button>
+    <div id="msg"></div>
+  </div>
+</div>
+<div id="hud" hidden></div>
+<canvas id="map" width="180" height="180" hidden></canvas>
+<div id="hpbar" hidden><div id="hpfill"></div><div id="hptext">HP 100</div></div>
+<div id="flash"></div>
+<div id="hint" hidden>화면을 클릭하면 마우스로 시점을 돌릴 수 있어요</div>
+<div id="dead" hidden></div>
+<div id="log"></div>
+<script type="module" src="/game2.js"></script>
+</body>
+</html>

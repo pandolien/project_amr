@@ -213,7 +213,7 @@ village(0, 4, 0x9a7a55, 0x5a4a35);   // 사냥꾼 오두막
 }
 // ---- 출발 지점 4곳: 깃대
 const STARTS = [['A', -410, -410, 0xc0392b], ['B', 410, -410, 0x2e86c1], ['C', 410, 410, 0xf1c40f], ['D', -410, 410, 0x8e44ad]];
-STARTS.forEach(([n, x, y, c]) => { const z = heightAt(x, y); M('Starts').cyl(x, y, 0.3, z, z + 10, 0xdddddd, 6); M('Starts').box(x + 0.3, y - 0.1, z + 7, x + 5, y + 0.1, z + 10, c); M('Starts').cyl(x, y, 6, z - 0.4, z + 0.1, c, 16); });
+STARTS.forEach(([n, x, y, c]) => { const z = heightAt(x, y); M('Starts').cyl(x, y, 0.3, z, z + 10, 0xdddddd, 6); M('Starts').box(x + 0.3, y - 0.1, z + 7, x + 5, y + 0.1, z + 10, c); M('Starts').cyl(x, y, 6, z - 0.4, z + 0.1, c, 16); obstacles.push([x, y, 0.3]); });
 
 // ---------------------------------------------------------------- 파일로 쓴다
 function writeGlb(file, nodeMap) {

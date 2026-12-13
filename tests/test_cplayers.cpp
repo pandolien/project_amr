@@ -407,6 +407,53 @@ void testLayout() {
     check(p->y < -3.5, "2층 바닥판 위에서 아래(-y)로 걷는다");
 }
 
+// game2: 직업과 동작 (평타, 대시 공격, 구르기 무적, 궁수 원거리, 시작 자리)
+void testGame2() {
+    PlayerWorld w;
+    String err;
+    check(w.ParseStarts("# 시작\nzone 0 a 0 0 0 0\nstart A -10 0\nstart B 10 0\n", &err), "start 줄을 읽는다");
+    check(w.StartCount() == 2, "시작 자리 2 곳");
+    w.SetDefaultClass(0);
+    check(w.Join(1, "a") && w.Join(2, "b"), "두 명 접속");
+    Player* a = w.Find(1);
+    Player* b = w.Find(2);
+    check(a->cls == 0 && fabs(a->x + 10) < 0.01 && fabs(b->x - 10) < 0.01, "암살자로 시작하고 시작 자리를 돌아가며 쓴다");
+    // b 를 a 바로 앞(-y 쪽 1.5 m)에 세운다
+    b->x = a->x; b->y = a->y - 1.5;
+    check(w.Act(1, PlayerWorld::kActAttack), "평타");
+    check(!w.Act(1, PlayerWorld::kActHeavy), "동작 중에는 다른 동작을 못 한다");
+    for (int i = 0; i < 6; i++) w.Step(0.05);
+    check(b->hp == 100 - PlayerWorld::SpecOf(0, PlayerWorld::kActAttack).damage, "판정 시각에 앞사람이 맞는다");
+    check(w.Act(1, PlayerWorld::kActAttack) && a->combo == 1, "평타를 이어 치면 2타");
+    for (int i = 0; i < 12; i++) w.Step(0.05);
+    check(a->act == PlayerWorld::kActNone, "동작이 끝난다");
+    // 구르기 중에는 맞지 않는다
+    const double hp = b->hp;
+    check(w.SetClass(2, 1) && b->cls == 1, "창병으로 바꾼다");
+    w.SetInput(2, 0, 0, 0, 3.14159265358979);   // b 는 a 를 보지 않는다
+    check(w.Act(2, PlayerWorld::kActDodge), "회피");
+    w.Step(0.05);
+    w.Act(1, PlayerWorld::kActHeavy);   // 암살자 회전 베기(사방)
+    for (int i = 0; i < 12; i++) w.Step(0.05);
+    check(b->hp == hp, "회피 무적 중에는 강공격을 맞지 않는다 (판정 0.5 초는 회피 무적 0.4 초 뒤라 b 는 이미 3 m 물러났다)");
+    // 달리면서 평타 = 대시 공격 (앞으로 간다)
+    for (int i = 0; i < 20; i++) w.Step(0.05);
+    w.SetInput(1, 1, 0, 1, 0);
+    const double y0 = a->y;
+    check(w.Act(1, PlayerWorld::kActAttack) && a->act == PlayerWorld::kActDash, "달리며 평타는 대시 공격");
+    for (int i = 0; i < 20; i++) w.Step(0.05);
+    w.SetInput(1, 0, 0, 0, 0);
+    w.Step(0.05);
+    check(y0 - a->y > 1.7 && y0 - a->y < 2.0, "대시 공격으로 약 1.85 m 나아간다");
+    // 궁수는 멀리 맞힌다
+    w.SetClass(1, 2);
+    b->x = a->x; b->y = a->y - 12; b->act = PlayerWorld::kActNone;
+    const double hb = b->hp;
+    check(w.Act(1, PlayerWorld::kActAttack), "궁수 평타 (석궁)");
+    for (int i = 0; i < 20; i++) w.Step(0.05);
+    check(b->hp < hb, "12 m 앞의 사람을 맞힌다");
+}
+
 }  // namespace
 
 int main() {
@@ -421,6 +468,7 @@ int main() {
     testLayout();
     testPacks();
     testEnemies();
+    testGame2();
     if (g_fail == 0) printf("OK: test_cplayers\n");
     return g_fail == 0 ? 0 : 1;
 }

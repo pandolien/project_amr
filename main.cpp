@@ -47,6 +47,7 @@ struct Options {
     simul::String patrolFile;   // --patrol 파일: 지점 파일대로 이름이 같은 모델이 걷는다 (막히면 A* 로 비킴)
     int servePort = 0;          // --serve 포트: 웹 접속 게이트웨이(web/server.js)가 붙는 포트. 웹 접속자가 엔진의 오브젝트로 올라온다
     simul::String dataDir;      // 마을 데이터(Data/Object)가 있는 폴더 (마을을 열 때 정해진다)
+    bool game2 = false;         // --game2: PvP 파밍 게임 맵(Data/Object/game2)을 연다. --serve 와 같이 쓰면 웹 접속자가 직업 캐릭터(마디 인형)로 올라온다
     bool npc = false;           // --npc: 마을에 주민(NPC) 4명도 같이 연다 (기본은 마을 지도만)
     bool empty = false;         // --empty: 아무것도 열지 않고 시작 (기본은 파일을 안 주면 마을을 연다)
     bool noChat = false;        // --no-chat: 주민끼리 대화하지 않는다
@@ -172,6 +173,7 @@ void PrintUsage(const char* exe) {
         "  --ui-scale X               3D 화면 안 메뉴/트리/패널 크기 배율 (기본 1.0, 실행 중 Ctrl+= / Ctrl+- / Ctrl+0)\n"
         "  --patrol 파일       지점 파일(Data/Object/villagers/waypoints.txt 형식)대로 이름이 같은 모델이 지점을 차례로 걷는다 (막히면 A* 로 비킨다)\n"
         "  --serve [포트]     웹 접속을 받는다 (기본 9000, web/server.js 가 붙는다). 웹 접속자가 엔진의 오브젝트로 올라와 이 화면에도 보인다\n"
+        "  --game2            PvP 파밍 게임 맵(Data/Object/game2)을 연다. --serve 와 같이 쓰면 웹 접속자가 암살자/창병/궁수로 올라온다 (run.bat --game2)\n"
         "  --npc              마을에 주민(NPC) 4명도 연다 (걷고, 마주치면 이야기한다). 기본은 마을 지도만 열린다\n"
         "  --empty            파일을 안 줬을 때도 마을을 열지 않고 빈 뷰어로 시작 (기본은 Data/Object 의 마을 지도만 열린다)\n"
         "  --no-chat          주민끼리 대화하지 않는다 (기본은 마주치면 멈춰서 이야기한다)\n"
@@ -332,6 +334,7 @@ int ParseArgs(int argc, char** argv, Options* o) {
         if (a == "--patrol" && hasNext) { o->patrolFile = argv[++i]; continue; }
         if (a == "--empty") { o->empty = true; continue; }
         if (a == "--npc") { o->npc = true; continue; }
+        if (a == "--game2") { o->game2 = true; continue; }
         if (a == "--serve") { o->servePort = (hasNext && atoi(argv[i + 1]) > 0) ? atoi(argv[++i]) : 9000; continue; }
         if (a == "--no-chat") { o->noChat = true; continue; }
         if (a == "--no-llm") { o->noLlm = true; continue; }
@@ -1195,7 +1198,14 @@ public:
         simul::Array<unsigned char> b;
         game_ = new simul::sim::Players();
         const simul::String dir = o.dataDir;
-        if (simul::ReadAllBytes(dir + "/villagers/obstacles.txt", &b, &err) && !b.empty()) {
+        // game2 (PvP 파밍 게임): 폴더에 zones.txt 가 있으면 game2 맵. 장애물은 <폴더>/obstacles.txt, 시작 자리는 zones.txt 의 start 줄
+        const bool game2 = simul::ReadAllBytes(dir + "/zones.txt", &b, &err) && !b.empty();
+        if (game2) {
+            if (!game_->World().ParseStarts(simul::String(reinterpret_cast<const char*>(&b[0]), b.size()), &err)) logError(QString::fromUtf8("zones.txt: %1").arg(simulqt::ToQ(err)));
+            game_->World().SetDefaultClass(0);
+        }
+        b.clear();
+        if (simul::ReadAllBytes(dir + (game2 ? "/obstacles.txt" : "/villagers/obstacles.txt"), &b, &err) && !b.empty()) {
             game_->World().ParseObstacles(simul::String(reinterpret_cast<const char*>(&b[0]), b.size()), &err);
         }
         b.clear();
@@ -1218,7 +1228,19 @@ public:
         }
         spawner_.owner = this;
         spawner_.dir = simulqt::ToQ(dir);
+        spawner_.partDir = simulqt::ToQ(dir) + (game2 ? "/chars/" : "/villagers/");
         game_->SetSpawner(&spawner_);
+        if (game2) {   // 직업 3종의 마디 인형 (tools/make_game2_rigs.js 가 만든다)
+            static const char* kNames[simul::sim::PlayerWorld::kClasses] = {"assassin", "spearman", "archer"};
+            for (int c = 0; c < simul::sim::PlayerWorld::kClasses; c++) {
+                simul::Array<unsigned char> pb;
+                simul::String perr;
+                const simul::String sub = simul::String(kNames[c]) + "_parts/";
+                if (!simul::ReadAllBytes(dir + "/chars/" + sub + kNames[c] + "_anim.txt", &pb, &perr) || pb.empty() ||
+                    !game_->LoadClassPuppet(c, simul::String(reinterpret_cast<const char*>(&pb[0]), pb.size()), sub))
+                    logError(QString::fromUtf8("%1_anim.txt 를 읽을 수 없습니다 (node tools/make_game2_rigs.js)").arg(kNames[c]));
+            }
+        }
         {   // 웹과 같은 걷기/달리기 동작: 군인 마디 인형 (human_parts/human_anim.txt). 없으면 서 있는 모델로 대신한다
             simul::Array<unsigned char> pb;
             simul::String perr;
@@ -2169,6 +2191,7 @@ private:
     struct WebSpawner : simul::sim::PlayerSpawner {
         MainWindow* owner = nullptr;
         QString dir;
+        QString partDir;   // AddPart 의 파일이 있는 폴더 (마을: villagers/, game2: chars/)
         bool ownArm_ = false;
         void BeginBatch() override { owner->beginSpawnBatch(); }
         void EndBatch() override { owner->endSpawnBatch(); }
@@ -2196,7 +2219,7 @@ private:
         bool AddPart(const simul::String& file, simul::String* modelName) override {   // 팔/무기 부품
             const int before = owner->viewer_->ModelCount();
             CamSave cam(owner->viewer_);
-            if (!owner->openFile(dir + "/villagers/" + QString::fromUtf8(file.c_str())) || owner->viewer_->ModelCount() <= before) return false;
+            if (!owner->openFile((partDir.isEmpty() ? dir + "/villagers/" : partDir) + QString::fromUtf8(file.c_str())) || owner->viewer_->ModelCount() <= before) return false;
             *modelName = owner->viewer_->ModelName(owner->viewer_->ModelCount() - 1).toUtf8().constData();
             return true;
         }
@@ -2235,6 +2258,26 @@ private:
 
 // 파일을 안 줬을 때 열 기본 장면: Data/Object 의 마을 지도와, 지점 파일에 이름이 나오는 주민 모델.
 // 주민은 엔진이 직접 움직이므로 중력 낙하는 끈다 (끄지 않으면 z=0 평면까지 떨어진다).
+// --game2: PvP 파밍 게임 맵 (Data/Object/game2/game2_map.glb). 데이터 폴더는 game2 폴더
+bool FindGame2(Options* o) {
+    QStringList dirs;
+#ifdef SIMUL_DATA_DIR
+    dirs << QString::fromUtf8(SIMUL_DATA_DIR);
+#endif
+    dirs << QCoreApplication::applicationDirPath() + "/Data" << QCoreApplication::applicationDirPath() + "/../Data";
+    for (int i = 0; i < dirs.size(); i++) {
+        const QDir g(QDir(dirs[i]).filePath("Object/game2"));
+        const QString map = g.filePath("game2_map.glb");
+        if (!QFileInfo(map).isFile()) continue;
+        o->file = map.toLocal8Bit().constData();
+        o->dataDir = g.absolutePath().toLocal8Bit().constData();
+        o->noFall = true;
+        return true;
+    }
+    fprintf(stderr, "경고: game2 맵을 찾지 못했습니다 (Data/Object/game2/game2_map.glb, node tools/make_game2_map.js)\n");
+    return false;
+}
+
 bool FindVillage(Options* o) {
     QStringList dirs;
 #ifdef SIMUL_DATA_DIR
@@ -2284,7 +2327,7 @@ int main(int argc, char** argv) {
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QApplication app(argc, argv);
-    const bool village = o.projectFile.empty() && o.file.empty() && !o.empty && FindVillage(&o);   // 아무것도 안 줬으면 마을을 연다
+    const bool village = o.projectFile.empty() && o.file.empty() && !o.empty && (o.game2 ? FindGame2(&o) : FindVillage(&o));   // 아무것도 안 줬으면 마을을 연다 (--game2 면 game2 맵)
     MainWindow w(o);
     w.show();
     if (!o.projectFile.empty()) {
@@ -2302,7 +2345,10 @@ int main(int argc, char** argv) {
             w.applyMove(o);
         }
     }
-    if (village && !o.viewSet) w.viewer()->SetCamera(dhVector(0.0f, 0.0f, 3.0f), 80.0, -1.0471976, 0.6);   // 마을 전체가 보이고 주민도 알아볼 거리
+    if (village && !o.viewSet) {
+        if (o.game2) w.viewer()->SetCamera(dhVector(0.0f, 0.0f, 3.0f), 900.0, -1.0471976, 0.9);   // game2: 900 m 맵 전체
+        else w.viewer()->SetCamera(dhVector(0.0f, 0.0f, 3.0f), 80.0, -1.0471976, 0.6);   // 마을 전체가 보이고 주민도 알아볼 거리
+    }
     w.startHidden(o);
     w.setupObjectPanel(o);
     w.startPatrol(o);

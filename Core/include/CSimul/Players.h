@@ -50,7 +50,18 @@ struct Player {
     double animT;               // 걷기/달리기 동작의 재생 시각 (s)
     double lastX, lastY;        // 지난 틱의 위치 (속도로 동작을 고른다)
     int atkId;              // 휘두를 때마다 하나씩 늘어난다 (받는 쪽이 새 공격인지 알아보게)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
+    // game2 (PvP 파밍 게임): 직업과 동작. 마을에서는 cls = -1 이고 아래는 쓰지 않는다
+    int cls;                // 직업: -1 없음(마을), 0 암살자, 1 창병, 2 궁수
+    int act;                // 지금 하는 동작 (PlayerWorld::kAct...): 0 없음
+    int actId;              // 동작을 시작할 때마다 하나씩 늘어난다 (받는 쪽이 새 동작인지 알아보게)
+    int combo;              // 평타 몇 번째 (암살자 1타/2타를 번갈아)
+    double actT, actLen;    // 동작이 시작된 뒤 지난 시간, 동작 길이 (s)
+    double actDx, actDy;    // 동작으로 미끄러져 가는 방향 (단위 벡터)과
+    double actDist;         // 그 거리 (m)
+    double actYaw;          // 구르기처럼 몸을 가는 방향으로 돌리는 동작의 몸 방향
+    bool actHit;            // 이번 동작의 판정을 이미 했는가
+    double actCd;           // 다음 회피/구르기까지 남은 시간 (s)
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -202,6 +213,17 @@ public:
     bool ParsePortals(const String& text, String* error);          // portals.txt: 방과 가구(막히는 가구는 장애물 원이 된다)
     bool Jump(int id);                                             // 스페이스: 땅에 있을 때만 뛰어오른다
     bool Attack(int id, bool melee = false);                                           // F 키: 앞쪽 가까운 접속자 한 명을 때린다 (같은 방/마을 안에서만). 맞혔으면 true
+    // ---- game2 ----
+    enum { kActNone = 0, kActAttack = 1, kActHeavy = 2, kActDodge = 3, kActRoll = 4, kActDash = 5, kActRollAttack = 6, kActKinds = 7 };
+    static const int kClasses = 3;                                 // 0 암살자, 1 창병, 2 궁수
+    struct ActSpec { double len, hitAt, dist, reach, cosCone; int damage; double invFrom, invTo; };   // 길이, 판정 시각, 가는 거리, 닿는 거리, 앞쪽 각도 cos, 피해, 무적 구간
+    static const ActSpec& SpecOf(int cls, int act);
+    static const char* ActClip(int cls, int act, int combo);       // 동작 이름 (마디 인형 동작 표의 clip 이름): Attack1, HeavyAttack, ...
+    bool SetClass(int id, int cls);                                // 직업을 고른다 (0..2)
+    void SetDefaultClass(int cls) { defaultClass_ = cls; }         // 접속하면 이 직업으로 시작 (-1: 마을)
+    bool Act(int id, int act);                                     // 동작: 평타(달리면서면 대시 공격, 구르는 중이면 구르기 공격), 강공격, 회피, 구르기
+    bool ParseStarts(const String& text, String* error);           // zones.txt 의 "start 이름 x y" 줄: 접속 순서대로 돌아가며 그 자리에서 시작한다
+    int StartCount() const { return static_cast<int>(starts_.size() / 2); }
     bool Enter(int id);                                            // B 키: 문 앞이면 들어가거나 나온다. 옮겼으면 true
     int RoomAt(double x, double y) const;                          // 이 자리가 들어 있는 방 번호 (밖이면 -1)
     int RoomCount() const { return static_cast<int>(rooms_.size()); }
@@ -241,6 +263,10 @@ private:
     bool findSpawn(double* x, double* y) const;
     bool randomSpawn(int self, double* x, double* y) const;   // 지도 안의 무작위 빈 자리 (다른 사람에게서 멀리)
     bool teleport(Player* p, double x, double y) const;           // 그 자리 근처 빈 곳으로 옮긴다
+    void moveBy(size_t i, double vx, double vy);                  // 접속자 i 를 (vx, vy) 만큼 옮긴다 (장애물/사람에 밀리고 물가에서 멈춘다)
+    void stepAct(Player& p, size_t i, double dt);                  // game2 동작 진행 (미끄러짐, 판정)
+    bool invulnerable(const Player& p) const;                      // 회피/구르기 중 무적 구간
+    void nextStart();                                              // 다음 시작 자리를 spawnX_/spawnY_ 로
 
     Array<Player> players_;
     Array<Circle2> obs_;
@@ -259,6 +285,9 @@ private:
     double spawnX_, spawnY_;
     int max_;
     double walk_, run_;
+    int defaultClass_;
+    Array<double> starts_;   // 시작 자리 x, y 쌍
+    int nextStart_;
 };
 
 // 장면에 모델을 올리고 내리는 쪽(데스크톱 앱)이 구현한다
@@ -293,6 +322,9 @@ class Players : public Listener {
 public:
     Players();
     bool LoadPuppet(const String& text);   // human_anim.txt 를 읽는다. 성공하면 접속자를 마디 인형으로 올린다
+    // game2: 직업(0 암살자, 1 창병, 2 궁수)의 마디 인형 (<이름>_parts/<이름>_anim.txt). partDir 은 spawner->AddPart 에 넘길 마디 모델 앞부분 (예: "assassin_parts/")
+    // 앞쪽이 GLB -Z 로 만들어져 있어 몸을 반 바퀴 돌려 올린다
+    bool LoadClassPuppet(int cls, const String& text, const String& partDir);
     PlayerWorld& World() { return world_; }
     void SetSpawner(PlayerSpawner* s) { spawner_ = s; }
     void SetNext(Listener* l) { next_ = l; }                       // 순찰 등 다른 Listener 도 같이 부른다
@@ -300,7 +332,8 @@ public:
 
     bool Join(int id, const String& name);
     void Leave(int id);
-    // 한 줄 명령: "join <id> <이름>", "leave <id>", "input <id> <앞뒤> <좌우> <달리기> <방향>", "chat <id> <글>", "enter <id>" (문 앞에서 B), "attack <id>" (F), "jump <id>" (스페이스), "weapon <id> <0|1|2>" (검/창/도끼). 처리했으면 true
+    // 한 줄 명령: "join <id> <이름>", "leave <id>", "input <id> <앞뒤> <좌우> <달리기> <방향>", "chat <id> <글>", "enter <id>" (문 앞에서 B), "attack <id>" (F), "jump <id>" (스페이스), "weapon <id> <0|1|2>" (검/창/도끼),
+    // game2: "class <id> <0|1|2>" (암살자/창병/궁수), "act <id> <1..4>" (평타/강공격/회피/구르기). 처리했으면 true
     bool Command(const String& line);
     // 지금 모두의 상태: {"t":..,"p":[{"id":..,"n":"..","x":..,"y":..,"z":..,"yaw":..},...]} (NPC 의 id 는 -1, -2, ...)
     String StateJson(Engine& e, double time);
@@ -316,10 +349,15 @@ private:
     void attachFighter(Player* p);
     void poseFighter(Engine& e, Player* p);
     void posePuppet(Engine& e, Player* p, double dt);
-    bool puppetPose(const PuppetClip& c, double t, int part, double* o) const;   // 시각 t 의 마디 자세 (프레임 사이는 이어 붙인다)
+    bool puppetPose(const Puppet& pu, const PuppetClip& c, double t, bool loop, int part, double* o) const;   // 시각 t 의 마디 자세 (프레임 사이는 이어 붙인다)
+    bool addBody(Player* p);                                       // 마디 인형(직업이 있으면 그 직업의 인형)이나 주민 모델을 올린다
+    void removeBody(Player* p);
+    static bool parsePuppet(const String& text, Puppet* out);
     PlayerWorld world_;
     PlayerSpawner* spawner_;
     Puppet puppet_;
+    Puppet classPuppet_[PlayerWorld::kClasses];
+    String classDir_[PlayerWorld::kClasses];
     double hand_[3];      // 이번 틱 오른손 자리 (마디 인형일 때 무기를 쥘 곳)
     bool haveHand_;
     Listener* next_;

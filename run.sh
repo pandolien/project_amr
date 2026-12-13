@@ -9,6 +9,7 @@
 #   --debug       Debug 로 빌드한다 (기본 Release)
 #   --web         3D 창 없이 웹 접속 서버만 켠다 (http://localhost:8080)
 #   --no-web      웹 접속 서버를 같이 켜지 않는다 (기본: Node 가 있으면 같이 켠다)
+#   --game2       마을 대신 PvP 파밍 게임(game2): game2 맵, 암살자/창병/궁수
 #   -h, --help    도움말
 set -euo pipefail
 
@@ -21,9 +22,11 @@ DO_TEST=0
 DO_CLEAN=0
 USE_WEB=1
 WEB_ONLY=0
+GAME2=0
+WEB_ARGS=()
 APP_ARGS=()
 
-usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -34,6 +37,7 @@ while [ $# -gt 0 ]; do
         --debug) BUILD_TYPE=Debug ;;
         --web) WEB_ONLY=1 ;;
         --no-web) USE_WEB=0 ;;
+        --game2) GAME2=1 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; APP_ARGS=("$@"); break ;;
         *) echo "알 수 없는 옵션: $1 (./run.sh --help)" >&2; exit 2 ;;
@@ -109,6 +113,7 @@ if [ "$DO_TEST" = 1 ]; then
 fi
 
 # ---- 웹 접속 서버 (브라우저로 접속, 최대 30명) ----------------------------------------
+if [ "$GAME2" = 1 ]; then APP_ARGS+=(--game2); WEB_ARGS+=(--game2); fi   # PvP 파밍 게임(game2): 3D 앱과 웹 모두 game2 맵
 WEB_PID=""
 if [ "$USE_WEB" = 1 ] || [ "$WEB_ONLY" = 1 ]; then
     if [ -x "$BUILD/bin/village_server" ] && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
@@ -116,11 +121,11 @@ if [ "$USE_WEB" = 1 ] || [ "$WEB_ONLY" = 1 ]; then
         if [ -f "$ROOT/web/node_modules/ws/package.json" ]; then
             if [ "$WEB_ONLY" = 1 ]; then
                 log "웹 서버: http://localhost:8080 (Ctrl+C 로 끝냄)"
-                cd "$ROOT/web" && exec node server.js --server "$BUILD/bin/village_server"
+                cd "$ROOT/web" && exec node server.js --server "$BUILD/bin/village_server" "${WEB_ARGS[@]}"
             fi
             # 3D 앱이 엔진 포트(--serve)를 열고 웹 게이트웨이가 거기에 붙는다: 웹 접속자가 엔진과 3D 화면에도 나타난다
             APP_ARGS+=(--serve 9000)
-            (cd "$ROOT/web" && exec node server.js --connect 127.0.0.1:9000) &
+            (cd "$ROOT/web" && exec node server.js --connect 127.0.0.1:9000 "${WEB_ARGS[@]}") &
             WEB_PID=$!
             trap '[ -n "$WEB_PID" ] && kill "$WEB_PID" 2>/dev/null || true' EXIT
             log "웹 서버를 켰습니다: http://localhost:8080 (같은 네트워크의 다른 기기는 이 컴퓨터 주소:8080)"

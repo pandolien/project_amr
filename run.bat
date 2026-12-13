@@ -9,6 +9,7 @@ rem    --no-install  never install anything; only report what is missing
 rem    --clean       wipe build\ and configure from scratch
 rem    --web         start only the web server (http://localhost:8080), no 3D window
 rem    --no-web      do not start the web server (default: it starts in its own window)
+rem    --game2       the PvP looting game (game2) instead of the village: game2 map, assassin/spearman/archer
 rem    --debug       build Debug (default Release; needs a much longer first vcpkg build)
 rem    -h, --help    show this help
 rem
@@ -27,6 +28,8 @@ set "APP_ARGS="
 set "USE_WEB=1"
 set "WEB_ONLY=0"
 set "WEB_OK=0"
+set "GAME2=0"
+set "WEB_ARGS="
 
 :parse
 if "%~1"=="" goto parsed
@@ -38,6 +41,7 @@ if /i "%~1"=="--clean"      (set "DO_CLEAN=1"   & shift & goto parse)
 if /i "%~1"=="--debug"      (set "BUILD_TYPE=Debug" & shift & goto parse)
 if /i "%~1"=="--web"        (set "WEB_ONLY=1"   & shift & goto parse)
 if /i "%~1"=="--no-web"     (set "USE_WEB=0"    & shift & goto parse)
+if /i "%~1"=="--game2"      (set "GAME2=1"      & shift & goto parse)
 if /i "%~1"=="-h"           goto usage
 if /i "%~1"=="--help"       goto usage
 if "%~1"=="--" (shift & goto collect)
@@ -59,6 +63,7 @@ echo   --clean       wipe build\ and configure from scratch
 echo   --debug       build Debug (default Release)
 echo   --web         start only the web server ^(http://localhost:8080^), no 3D window
 echo   --no-web      do not start the web server ^(default: it starts in its own window^)
+echo   --game2       the PvP looting game ^(game2^) instead of the village
 exit /b 0
 
 :parsed
@@ -164,6 +169,10 @@ if errorlevel 1 (echo [run.bat] Build failed & exit /b 1)
 
 rem ---- 5. Web server (browser access, up to 30 people) ---------------------------------
 if "%DO_TEST%"=="1" goto runtests
+if "%GAME2%"=="1" (
+    set "APP_ARGS=!APP_ARGS! --game2"
+    set "WEB_ARGS= --game2"
+)
 if "%WEB_ONLY%"=="1" set "USE_WEB=1"
 if "%USE_WEB%"=="1" call :prepare_web
 if "%WEB_ONLY%"=="1" goto runweb
@@ -198,7 +207,7 @@ if not exist "%VSRV%" (
 )
 echo [run.bat] Web server without the 3D window and engine: http://localhost:8080   Ctrl+C stops it
 pushd web
-node server.js --server "%VSRV%"
+node server.js --server "%VSRV%"%WEB_ARGS%
 set "RC=!errorlevel!"
 popd
 exit /b !RC!
@@ -230,7 +239,7 @@ rem ---- helper: start the web server in its own window ------------------------
 :start_web
 rem the 3D app opens the engine port (--serve) and the web gateway connects to it, so web players appear in the engine and in the 3D window
 set "APP_ARGS=!APP_ARGS! --serve 9000"
-start "Village web server" /d "%CD%\web" cmd /k node server.js --connect 127.0.0.1:9000
+start "Village web server" /d "%CD%\web" cmd /k node server.js --connect 127.0.0.1:9000%WEB_ARGS%
 echo [run.bat] Web server started in its own window: http://localhost:8080
 echo [run.bat] Others on the same network use http://this-PC-address:8080 ^(Windows may ask to allow Node.js through the firewall^)
 exit /b 0
