@@ -233,7 +233,7 @@ function samplePose(clip, stance, t) {
   const K = clip.keys;
   let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
   const a = fullPose(stance, K[i][1]), b = fullPose(stance, K[i + 1][1]);
-  const span = K[i + 1][0] - K[i][0], u = span > 0 ? ease(Math.min(1, Math.max(0, (t - K[i][0]) / span))) : 0;
+  const span = K[i + 1][0] - K[i][0], u0 = span > 0 ? Math.min(1, Math.max(0, (t - K[i][0]) / span)) : 0, u = clip.linear ? u0 : ease(u0);
   const p = {};
   for (const c of CH) p[c] = Array.isArray(a[c]) ? a[c].map((v, k) => lerp(v, b[c][k], u)) : lerp(a[c], b[c], u);
   return p;
@@ -241,20 +241,47 @@ function samplePose(clip, stance, t) {
 // 더하기 키: 자세 + 차이
 const plus = (stance, d) => { const o = {}; for (const k of Object.keys(d)) { const s = stance[k] !== undefined ? stance[k] : [0, 0, 0]; o[k] = Array.isArray(d[k]) ? d[k].map((v, i) => s[i] + v) : d[k]; } return o; };
 
+// 걷기·뛰기: 다리마다 위상을 두고 한 주기를 촘촘히(24 키) 만들어 끊김 없이 이어 붙인다.
+//   딛는 동안(위상 0~0.5)은 발을 땅과 수평으로 두고, 매 키마다 낮은 쪽 발바닥이 땅에 닿도록 몸 높이를 맞춘다 (뜨거나 파묻히지 않게)
+function gait(S, aL, aR, g) {
+  const N = 24, keys = [], TAU = Math.PI * 2;
+  for (let i = 0; i <= N; i++) {
+    const ph = i / N, k = {};
+    for (const [side, off] of [['L', 0], ['R', 0.5]]) {
+      const f = (ph + off) % 1;
+      const hip = g.hip * Math.cos(TAU * f);   // 위상 0 = 앞발 딛기, 0.5 = 발끝 떼기
+      const st = f < 0.5;
+      const knee = st ? g.kneeSt * Math.sin(Math.PI * f / 0.5) : g.kneeSw * Math.sin(Math.PI * (f - 0.5) / 0.5);
+      let foot = st ? -(hip - knee) : -(hip - knee) * 0.4;   // 딛는 발은 수평
+      if (f < 0.12) foot += g.heel * (1 - f / 0.12);           // 뒤꿈치로 디딤 (발끝 들림)
+      if (f > 0.38 && f < 0.62) foot -= g.toeOff * Math.sin(Math.PI * (f - 0.38) / 0.24);   // 발끝으로 차고 나감
+      k[side + 'UpLeg'] = [hip, side === 'L' ? 3 : -3, 0]; k[side + 'Leg'] = [-knee, 0, 0]; k[side + 'Foot'] = [foot, 0, 0];
+    }
+    const c = Math.cos(TAU * ph);   // +1: 왼발이 앞
+    const base = (j) => (S[j] || [0, 0, 0]);
+    k.LArm = [base('LArm')[0] - g.arm * c * aL, base('LArm')[1], base('LArm')[2]];
+    k.RArm = [base('RArm')[0] + g.arm * c * aR, base('RArm')[1], base('RArm')[2]];
+    k.LFore = [base('LFore')[0] + g.elbow * aL, 0, 0]; k.RFore = [base('RFore')[0] + g.elbow * aR, 0, 0];
+    k.spine = [base('spine')[0] - g.lean, 0, base('spine')[2] - g.twist * c];
+    k.head = [base('head')[0] + g.lean * 0.6, 0, base('head')[2] + g.twist * c * 0.8];
+    k.root = [0, 0, 0];
+    // 몸 높이: 발바닥 가장 낮은 점이 0 이 되게
+    k.rootT = [0, 0, 0];
+    const W = worldPoses(localPoses(fullPose(S, k), false), J);
+    let low = 1e9;
+    for (const ft of ['LFoot', 'RFoot']) for (const q of [[0, -0.075, -0.08], [0, 0.16, -0.08]]) low = Math.min(low, add(W[ft].t, qRot(W[ft].q, q))[2]);
+    const fl = g.flight * Math.max(0, Math.sin(TAU * 2 * (ph - 0.3)));   // 뛰기: 두 발이 뜨는 순간
+    k.rootT = [0, 0, -low + fl + g.bob * Math.cos(TAU * 2 * ph) * 0];
+    keys.push([ph * g.len, k]);
+  }
+  return { len: g.len, loop: true, linear: true, keys };
+}
 function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 크기는 무기에 따라: [왼팔, 오른팔])
   const [aL, aR] = armSwing;
   const idle = { len: 1.6, loop: true, keys: [
     [0, {}], [0.8, plus(S, { spine: [-2, 0, 0], LArm: [3 * aL, 0, 0], RArm: [3 * aR, 0, 0], head: [2, 0, 0], rootT: [0, 0, -0.012] })], [1.6, {}]] };
-  const step = (sgn, A, knee, armA, lean, bob, elbow) => plus(S, {
-    spine: [-lean, 0, 4 * sgn], LUpLeg: [A * sgn, 0, 0], RUpLeg: [-A * sgn, 0, 0],
-    LLeg: [sgn < 0 ? -knee : -8, 0, 0], RLeg: [sgn > 0 ? -knee : -8, 0, 0],
-    LFoot: [sgn > 0 ? 10 : -10, 0, 0], RFoot: [sgn < 0 ? 10 : -10, 0, 0],
-    LArm: [-armA * sgn * aL, 0, 0], RArm: [armA * sgn * aR, 0, 0], LFore: [elbow * aL, 0, 0], RFore: [elbow * aR, 0, 0], rootT: [0, 0, bob] });
-  const pass = (sgn, knee, lean, bob) => plus(S, { spine: [-lean, 0, 0], LLeg: [sgn > 0 ? -knee : -5, 0, 0], RLeg: [sgn < 0 ? -knee : -5, 0, 0], LUpLeg: [sgn > 0 ? 15 : 0, 0, 0], RUpLeg: [sgn < 0 ? 15 : 0, 0, 0], rootT: [0, 0, bob] });
-  const walk = { len: 1.0, loop: true, keys: [
-    [0, step(1, 24, 12, 18, 3, -0.03, 6)], [0.25, pass(1, 40, 3, 0.0)], [0.5, step(-1, 24, 12, 18, 3, -0.03, 6)], [0.75, pass(-1, 40, 3, 0.0)], [1.0, step(1, 24, 12, 18, 3, -0.03, 6)]] };
-  const run = { len: 0.7, loop: true, keys: [
-    [0, step(1, 42, 30, 40, 14, -0.06, 50)], [0.175, pass(1, 95, 14, 0.03)], [0.35, step(-1, 42, 30, 40, 14, -0.06, 50)], [0.525, pass(-1, 95, 14, 0.03)], [0.7, step(1, 42, 30, 40, 14, -0.06, 50)]] };
+  const walk = gait(S, aL, aR, { len: 1.0, hip: 24, kneeSt: 12, kneeSw: 55, arm: 18, elbow: 8, lean: 4, twist: 5, bob: 0.025, toeOff: 22, heel: 12, flight: 0 });
+  const run = gait(S, aL, aR, { len: 0.7, hip: 40, kneeSt: 30, kneeSw: 105, arm: 38, elbow: 55, lean: 14, twist: 9, bob: 0.0, toeOff: 30, heel: 6, flight: 0.06 });
   return { Idle: idle, Walk: walk, Run: run };
 }
 // 회피: 몸을 낮추며 옆(왼쪽)으로 비키는 한 걸음 (실제 이동은 게임이 한다)
