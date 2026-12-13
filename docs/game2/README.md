@@ -60,3 +60,10 @@ node tools/make_game2_characters.js     # Data/Object/game2/chars/ 아래에 다
 ![창병 동작 1](anim_spearman_1.png)
 ![창병 동작 2](anim_spearman_2.png)
 ![궁수 동작](anim_archer.png)
+
+### 동작 곡선 편집
+
+- `make_game2_rigs.js` 가 `chars/anim_keys.json` (캐릭터별 동작의 키와 자세 전부)을 같이 낸다. 편집 페이지가 이것을 읽는다.
+- 편집 페이지에서 고친 내용(JSON)을 `chars/anim_edits.json` 으로 저장하고 `node tools/make_game2_rigs.js` 를 다시 돌리면, 그 동작만 고친 값으로 바뀐 glb/엔진 파일이 나온다.
+  형식: `{ "캐릭터": { "동작": { "len": 초, "interp": "ease|spline|linear", "keys": [[시각, 자세], ...] } } }`
+- 보간: ease (키마다 부드럽게 멈춤, 기본), spline (키를 지나는 Catmull-Rom 곡선), linear (직선).

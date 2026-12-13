@@ -231,12 +231,24 @@ function fullPose(stance, key) {
   for (const c of CH) p[c] = key[c] !== undefined ? key[c] : (stance[c] !== undefined ? stance[c] : (c === 'bow' ? 0 : [0, 0, 0]));
   return p;
 }
+// 보간: 'ease' (키마다 부드럽게 멈춤, 기본), 'linear' (직선), 'spline' (키를 지나는 곡선, Catmull-Rom). 편집 페이지와 같은 계산
+function interpMode(clip) { return clip.interp || (clip.linear ? 'linear' : 'ease'); }
+function hermite(p1, p2, m1, m2, h, u) { const u2 = u * u, u3 = u2 * u; return (2 * u3 - 3 * u2 + 1) * p1 + (u3 - 2 * u2 + u) * h * m1 + (-2 * u3 + 3 * u2) * p2 + (u3 - u2) * h * m2; }
 function samplePose(clip, stance, t) {
-  const K = clip.keys;
+  const K = clip.keys, mode = interpMode(clip);
   let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
-  const a = fullPose(stance, K[i][1]), b = fullPose(stance, K[i + 1][1]);
-  const span = K[i + 1][0] - K[i][0], u0 = span > 0 ? Math.min(1, Math.max(0, (t - K[i][0]) / span)) : 0, u = clip.linear ? u0 : ease(u0);
+  const P = (k) => fullPose(stance, K[Math.min(K.length - 1, Math.max(0, k))][1]), T = (k) => K[Math.min(K.length - 1, Math.max(0, k))][0];
+  const a = P(i), b = P(i + 1), t1 = T(i), t2 = T(i + 1);
+  const span = t2 - t1, u0 = span > 0 ? Math.min(1, Math.max(0, (t - t1) / span)) : 0;
   const p = {};
+  if (mode === 'spline' && span > 0) {
+    const a0 = P(i - 1), b1 = P(i + 2), t0 = T(i - 1), t3 = T(i + 2);
+    const tan = (v0, v2, ta, tb) => (tb > ta ? (v2 - v0) / (tb - ta) : 0);
+    const one = (v0, v1, v2, v3) => hermite(v1, v2, i > 0 ? tan(v0, v2, t0, t2) : tan(v1, v2, t1, t2), i + 2 < K.length ? tan(v1, v3, t1, t3) : tan(v1, v2, t1, t2), span, u0);
+    for (const c of CH) p[c] = Array.isArray(a[c]) ? a[c].map((v, k) => one(a0[c][k], v, b[c][k], b1[c][k])) : one(a0[c], a[c], b[c], b1[c]);
+    return p;
+  }
+  const u = mode === 'linear' ? u0 : ease(u0);
   for (const c of CH) p[c] = Array.isArray(a[c]) ? a[c].map((v, k) => lerp(v, b[c][k], u)) : lerp(a[c], b[c], u);
   return p;
 }
@@ -518,6 +530,21 @@ function buildCharacter(name, parts, stance, clips) {
 }
 
 fs.mkdirSync(outDir, { recursive: true });
-buildCharacter('assassin', assassinParts(), ASSASSIN_STANCE, assassinClips(ASSASSIN_STANCE));
-buildCharacter('spearman', spearmanParts(), SPEARMAN_STANCE, spearmanClips(SPEARMAN_STANCE));
-buildCharacter('archer', archerParts(), ARCHER_STANCE, archerClips(ARCHER_STANCE));
+// 편집 페이지에서 고친 동작 (있으면 덮어씀): chars/anim_edits.json = { 캐릭터: { 동작: { len, interp, keys: [[시각, 자세], ...] } } }
+const EDIT_FILE = path.join(outDir, 'anim_edits.json');
+const edits = fs.existsSync(EDIT_FILE) ? JSON.parse(fs.readFileSync(EDIT_FILE, 'utf8')) : {};
+const animKeys = { channels: CH, joints: J, parent: PARENT, off: OFF, bowBack: BOW_BACK, bowInHand: BOW_IN_HAND, chars: {} };
+function build(name, parts, stance, clips) {
+  const ed = edits[name] || {};
+  for (const cn of Object.keys(ed)) { clips[cn] = ed[cn]; console.log('  고친 동작 적용: ' + name + ' ' + cn); }
+  const out = {};
+  for (const cn of clipNames(clips)) { const c = clips[cn]; out[cn] = { len: c.len, interp: interpMode(c), loop: !!c.loop, keys: c.keys.map(([t, k]) => [t, fullPose(stance, k)]) }; }
+  animKeys.chars[name] = { bow: !!parts.GreatBow, stance: fullPose(stance, {}), clips: out };
+  buildCharacter(name, parts, stance, clips);
+}
+build('assassin', assassinParts(), ASSASSIN_STANCE, assassinClips(ASSASSIN_STANCE));
+build('spearman', spearmanParts(), SPEARMAN_STANCE, spearmanClips(SPEARMAN_STANCE));
+build('archer', archerParts(), ARCHER_STANCE, archerClips(ARCHER_STANCE));
+const r4 = (v) => (Array.isArray(v) ? v.map(r4) : typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, r4(x)])) : v);
+fs.writeFileSync(path.join(outDir, 'anim_keys.json'), JSON.stringify(r4(animKeys)));
+console.log('만든 것: anim_keys.json (편집 페이지가 읽는 키 데이터)');
