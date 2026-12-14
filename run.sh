@@ -9,7 +9,7 @@
 #   --debug       Debug 로 빌드한다 (기본 Release)
 #   --web         3D 창 없이 웹 접속 서버만 켠다 (http://localhost:8080)
 #   --no-web      웹 접속 서버를 같이 켜지 않는다 (기본: Node 가 있으면 같이 켠다)
-#   --game2       마을 대신 PvP 파밍 게임(game2): game2 맵, 암살자/창병/궁수
+#   --game2       마을 대신 PvP 파밍 게임(game2)을 3D 창에서 직접 한다 (웹 서버는 켜지 않음)
 #   -h, --help    도움말
 set -euo pipefail
 
@@ -113,7 +113,7 @@ if [ "$DO_TEST" = 1 ]; then
 fi
 
 # ---- 웹 접속 서버 (브라우저로 접속, 최대 30명) ----------------------------------------
-if [ "$GAME2" = 1 ]; then APP_ARGS+=(--game2); WEB_ARGS+=(--game2); fi   # PvP 파밍 게임(game2): 3D 앱과 웹 모두 game2 맵
+if [ "$GAME2" = 1 ]; then APP_ARGS+=(--game2); WEB_ARGS+=(--game2); USE_WEB=0; fi   # PvP 파밍 게임(game2): 3D 창에서 직접 한다 (웹 서버는 켜지 않는다. --web 이면 웹만)
 WEB_PID=""
 if [ "$USE_WEB" = 1 ] || [ "$WEB_ONLY" = 1 ]; then
     if [ -x "$BUILD/bin/village_server" ] && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then

@@ -63,7 +63,7 @@ echo   --clean       wipe build\ and configure from scratch
 echo   --debug       build Debug (default Release)
 echo   --web         start only the web server ^(http://localhost:8080^), no 3D window
 echo   --no-web      do not start the web server ^(default: it starts in its own window^)
-echo   --game2       the PvP looting game ^(game2^) instead of the village
+echo   --game2       the PvP looting game ^(game2^) in the 3D window, no web server
 exit /b 0
 
 :parsed
@@ -169,9 +169,11 @@ if errorlevel 1 (echo [run.bat] Build failed & exit /b 1)
 
 rem ---- 5. Web server (browser access, up to 30 people) ---------------------------------
 if "%DO_TEST%"=="1" goto runtests
+rem game2 is played in the 3D window itself; the web server is not started (run.bat --game2 --web still serves it to browsers)
 if "%GAME2%"=="1" (
     set "APP_ARGS=!APP_ARGS! --game2"
     set "WEB_ARGS= --game2"
+    set "USE_WEB=0"
 )
 if "%WEB_ONLY%"=="1" set "USE_WEB=1"
 if "%USE_WEB%"=="1" call :prepare_web

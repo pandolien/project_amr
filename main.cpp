@@ -1191,7 +1191,7 @@ public:
     // 웹 접속: web/server.js 가 이 포트로 붙어서 접속/입력을 보내 주면, 접속자가 엔진의 오브젝트(주민 모델)로 올라온다.
     // 그래서 이 3D 화면에도 접속자가 보이고, 웹에는 (--npc 로 연) 순찰 주민도 같이 보인다.
     void setupGame(const Options& o) {
-        if (o.servePort <= 0) return;
+        if (o.servePort <= 0 && !o.game2) return;   // game2 는 웹 없이도 이 창에서 직접 한다
         srand(static_cast<unsigned>(time(nullptr)));   // 유탄 종류, 부활 자리, 적의 서성임이 켤 때마다 달라지게
         if (o.dataDir.empty()) { logError(QString::fromUtf8("--serve: 마을 데이터 폴더를 찾지 못했습니다 (파일을 직접 열었으면 --serve 는 쓸 수 없습니다)")); return; }
         simul::String err, text;
@@ -1263,6 +1263,8 @@ public:
         } else {
             engine_->SetListener(game_);
         }
+        if (o.game2 && !o.dataDir.empty() && simul::String(o.dataDir).find("game2") != simul::String::npos) setupLocalPlay();
+        if (o.servePort <= 0) return;   // 웹 접속을 받지 않는다 (game2 를 이 창에서만)
         link_ = new GameLink(this);
         QString lerr;
         if (!link_->Listen(static_cast<quint16>(o.servePort), &lerr)) {
@@ -1288,6 +1290,126 @@ public:
             link_->Broadcast(QByteArray(j.c_str(), static_cast<int>(j.size())));
         });
         log_->Info(QString::fromUtf8("웹 접속 대기: 127.0.0.1:%1 (최대 30명). web/server.js --connect 127.0.0.1:%1").arg(o.servePort));
+    }
+
+    // ---- game2: 이 창에서 직접 하기 ----
+    // 내 캐릭터(id 900)를 시작 자리에 세우고, 앞에 허수아비 둘(창병, 궁수)을 세운다. 카메라는 내 캐릭터 뒤를 따라간다.
+    // 마우스로 끌면 시점이 돌고(보는 쪽이 앞), 휠로 거리를 바꾼다. 키보드로 움직이고 공격한다.
+    static const int kMe = 900, kDummyA = 901, kDummyB = 902;
+    bool cmd(const char* fmt, int a, int b = 0) {
+        char line[96];
+        snprintf(line, sizeof(line), fmt, a, b);
+        return game_->Command(line);
+    }
+    void placeDummies(bool force) {   // 허수아비: 내 앞쪽 4 m 양옆. 다시 나타나 멀리 갔으면 옮겨 온다
+        simul::sim::Player* me = game_->World().Find(kMe);
+        if (!me) return;
+        const int ids[2] = {kDummyA, kDummyB};
+        for (int k = 0; k < 2; k++) {
+            simul::sim::Player* d = game_->World().Find(ids[k]);
+            if (!d || d->dead) continue;
+            const double dx = d->x - me->x, dy = d->y - me->y;
+            if (!force && dx * dx + dy * dy < 60.0 * 60.0) continue;
+            const double fx = sin(me->yaw), fy = -cos(me->yaw), rx = -cos(me->yaw), ry = -sin(me->yaw), side = k == 0 ? 2.0 : -2.0;
+            d->x = me->x + fx * 4.5 + rx * side;
+            d->y = me->y + fy * 4.5 + ry * side;
+            d->z = game_->World().GroundAt(d->x, d->y);
+        }
+    }
+    void setupLocalPlay() {
+        if (!game_->Join(kMe, "나")) { logError(QString::fromUtf8("game2: 내 캐릭터를 세울 수 없습니다")); return; }
+        game_->Join(kDummyA, "허수아비_창병");
+        game_->Join(kDummyB, "허수아비_궁수");
+        cmd("class %d %d", kDummyA, 1);
+        cmd("class %d %d", kDummyB, 2);
+        if (simul::sim::Player* me = game_->World().Find(kMe)) {   // 다른 사람이 접속해도 겹치지 않게 내 시작 자리(A)로
+            me->yaw = me->inYaw = 0.785398;   // 맵 가운데(성터) 쪽을 본다
+        }
+        placeDummies(true);
+        localPlay_ = true;
+        hud_ = new QLabel(viewer_);
+        hud_->setStyleSheet("QLabel { background: rgba(20,22,28,190); color: #ffffff; border-radius: 8px; padding: 8px 12px; font-size: 12px; }");
+        hud_->setTextFormat(Qt::RichText);
+        hud_->show();
+        if (view_) view_->SetTreeVisible(false);   // 구조 창은 접어 둔다 (보기 메뉴에서 다시 켤 수 있다)
+        if (const simul::sim::Player* me = game_->World().Find(kMe))
+            viewer_->SetCamera(dhVector(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z + 1.4)), 7.0, me->yaw + 1.5707963, 0.35);
+        playTimer_ = new QTimer(this);
+        playTimer_->setInterval(16);
+        QObject::connect(playTimer_, &QTimer::timeout, this, [this]() { localTick(); });
+        playTimer_->start();
+        qApp->installEventFilter(this);
+        viewer_->setFocus();
+        log_->Info(QString::fromUtf8("game2: 이 창에서 직접 합니다. WASD 이동, Shift 달리기, 마우스로 끌어 시점, F 평타, R 강공격, Space 구르기, Q 회피, 1·2·3 직업"));
+    }
+    void localTick() {
+        simul::sim::Player* me = game_->World().Find(kMe);
+        if (!me) return;
+        // 보는 방향: 카메라 방위각(화면 위쪽 = (-cos, -sin))을 몸 방향(앞 = (sin, -cos))으로
+        const double turn = (playKeys_.contains(Qt::Key_Left) ? 1.0 : 0.0) - (playKeys_.contains(Qt::Key_Right) ? 1.0 : 0.0);
+        double camYaw = viewer_->CameraYaw() + turn * 0.03;
+        const double yaw = camYaw - 1.5707963;
+        const int fwd = (playKeys_.contains(Qt::Key_W) ? 1 : 0) - (playKeys_.contains(Qt::Key_S) ? 1 : 0);
+        const int side = (playKeys_.contains(Qt::Key_D) ? 1 : 0) - (playKeys_.contains(Qt::Key_A) ? 1 : 0);
+        game_->World().SetInput(kMe, fwd, side, playKeys_.contains(Qt::Key_Shift) ? 1 : 0, yaw);
+        // 허수아비는 나를 본다
+        const int ids[2] = {kDummyA, kDummyB};
+        for (int k = 0; k < 2; k++)
+            if (const simul::sim::Player* d = game_->World().Find(ids[k])) game_->World().SetInput(ids[k], 0, 0, 0, atan2(me->x - d->x, -(me->y - d->y)));
+        if (++playTick_ % 30 == 0) placeDummies(false);
+        // 카메라: 내 캐릭터 머리 쪽을 따라간다 (거리와 높이각은 마우스 휠/끌기 그대로)
+        const dhVector cur = viewer_->CameraTarget();
+        const dhVector want(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z - me->jumpH + 1.4));
+        const float k = 0.35f;
+        viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), viewer_->CameraDistance(), camYaw, viewer_->CameraPitch());
+        if (playTick_ % 6 == 0) updateHud(me);
+    }
+    void updateHud(const simul::sim::Player* me) {
+        static const char* kCls[3] = {"암살자", "창병", "궁수"};
+        static const char* kZones[9] = {"사냥꾼 숲", "모래 협곡", "강변 어촌", "안개 늪", "잿빛 성터", "버려진 광산", "설원 마을", "불의 화산", "수도원 평원"};
+        const int zx = qBound(0, static_cast<int>(floor((me->x + 450.0) / 300.0)), 2);
+        const int zy = qBound(0, static_cast<int>(floor((me->y + 450.0) / 300.0)), 2);
+        QString t = QString::fromUtf8("<b>%1</b> · HP %2 · %3 (%4, %5)").arg(QString::fromUtf8(me->cls >= 0 ? kCls[me->cls] : "-")).arg(static_cast<int>(me->hp + 0.5))
+                        .arg(QString::fromUtf8(kZones[zy * 3 + zx])).arg(static_cast<int>(me->x)).arg(static_cast<int>(me->y));
+        if (me->dead) t += QString::fromUtf8("  <span style='color:#ff8080'>쓰러짐 · %1초 뒤 다시</span>").arg(me->respawnLeft, 0, 'f', 1);
+        const int ids[2] = {kDummyA, kDummyB};
+        for (int k = 0; k < 2; k++)
+            if (const simul::sim::Player* d = game_->World().Find(ids[k])) t += QString::fromUtf8("<br>%1 HP %2%3").arg(simulqt::ToQ(d->name)).arg(static_cast<int>(d->hp + 0.5)).arg(d->dead ? QString::fromUtf8(" (쓰러짐)") : QString());
+        for (int i = 0; i < game_->World().Count(); i++) {   // 웹으로 들어온 사람
+            const simul::sim::Player& p = game_->World().At(i);
+            if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
+        }
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 끌기 시점, 휠 거리 · ←→ 돌기<br>F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · R 강공격 · Space 구르기 · Q 회피 · 1 암살자 2 창병 3 궁수</span>");
+        hud_->setText(t);
+        hud_->adjustSize();
+        hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
+    }
+    bool localKey(QEvent* ev) {   // game2 조작 키. 처리했으면 true
+        if (!localPlay_ || (ev->type() != QEvent::KeyPress && ev->type() != QEvent::KeyRelease && ev->type() != QEvent::ShortcutOverride)) return false;
+        if (QApplication::activeModalWidget() || (QApplication::focusWidget() && QApplication::focusWidget()->inherits("QLineEdit"))) return false;   // 글을 쓰는 중에는 건드리지 않는다
+        QKeyEvent* k = static_cast<QKeyEvent*>(ev);
+        const int key = k->key();
+        const bool hold = key == Qt::Key_W || key == Qt::Key_A || key == Qt::Key_S || key == Qt::Key_D || key == Qt::Key_Shift || key == Qt::Key_Left || key == Qt::Key_Right;
+        const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
+        if (!hold && !press) return false;
+        if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }   // 단축키보다 먼저 받는다
+        if (k->isAutoRepeat()) return true;
+        if (hold) {
+            if (ev->type() == QEvent::KeyPress) playKeys_.insert(key); else playKeys_.remove(key);
+            return true;
+        }
+        if (ev->type() != QEvent::KeyPress) return true;
+        switch (key) {
+            case Qt::Key_F: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActAttack); break;
+            case Qt::Key_R: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActHeavy); break;
+            case Qt::Key_Space: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActRoll); break;
+            case Qt::Key_Q: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActDodge); break;
+            case Qt::Key_1: cmd("class %d %d", kMe, 0); break;
+            case Qt::Key_2: cmd("class %d %d", kMe, 1); break;
+            case Qt::Key_3: cmd("class %d %d", kMe, 2); break;
+            default: break;
+        }
+        return true;
     }
 
     // 주민 시점: 눈 높이(발 + 0.78 m)에서 앞쪽(모델 -Y 방향)을 본다. 매 프레임 따라가고, 방향은 부드럽게 돌린다.
@@ -1390,6 +1512,8 @@ public:
         if (h.slot >= 0) engine_->SetPose(h, dhPose(fpPos_, dhQuat::FromAxisAngle(static_cast<float>(fpBody_), dhVector(0, 0, 1))));
     }
     bool eventFilter(QObject* obj, QEvent* ev) override {
+        if (localKey(ev)) return true;
+        if (localPlay_ && ev->type() == QEvent::FocusOut) playKeys_.clear();
         if (fpModel_ >= 0 && fpDrive_ && (ev->type() == QEvent::KeyPress || ev->type() == QEvent::KeyRelease || ev->type() == QEvent::ShortcutOverride)) {
             QKeyEvent* k = static_cast<QKeyEvent*>(ev);
             const int key = k->key();
@@ -2231,6 +2355,11 @@ private:
     };
     WebSpawner spawner_;
     simul::sim::Players* game_ = nullptr;
+    bool localPlay_ = false;          // game2 를 이 창에서 직접 한다
+    QSet<int> playKeys_;              // 누르고 있는 키 (WASD, Shift, ←→)
+    QTimer* playTimer_ = nullptr;
+    QLabel* hud_ = nullptr;
+    int playTick_ = 0;
     GameLink* link_ = nullptr;
     int gameTick_ = 0;
     ObjectInfoPanel* objPanel_ = nullptr;
