@@ -126,6 +126,7 @@ function assassinParts() {
   return P;
 }
 const ASSASSIN_STANCE = {   // 낮게 웅크린 자세, 두 단검을 앞으로
+  idleWide: 1.25,   // 서 있을 때 발을 조금 더 넓게
   spine: [-8, 0, 0], head: [6, 0, 0],
   LArm: [27, 0, -168], LFore: [4, 0, 0], LHand: [10, 0, 0],   // 왼손은 엉덩이 뒤에 붙임
   RArm: [30, -10, 0], RFore: [65, 0, 0], RHand: [-70, 0, 0],
@@ -382,12 +383,17 @@ function gait(S, aL, aR, G, dir) {
 }
 function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 크기는 무기에 따라: [왼팔, 오른팔])
   const [aL, aR] = armSwing;
-  // 서 있기 (3.2 초): 숨쉬기(가슴이 오르내림 두 번)와 체중을 왼발↔오른발로 천천히 옮기기. 발은 plantFeet 가 땅에 고정하고 무릎은 IK 로 따라간다
-  const breathe = (b, sideW) => plus(S, { rootT: [0.022 * sideW, 0, -0.012 * Math.abs(sideW) - 0.006 * b], root: [0, 2.2 * sideW, -1.5 * sideW],
-    spine: [-1.8 * b, -1.6 * sideW, 1.2 * sideW], head: [1.2 * b, 0.8 * sideW, -0.6 * sideW],
-    LArm: [1.5 * aL * b, 1.5 * b, 0], RArm: [1.5 * aR * b, -1.5 * b, 0], LFore: [2 * b, 0, 0], RFore: [2 * b, 0, 0] });
-  const idle = { len: 3.2, loop: true, interp: 'spline', keys: [
-    [0, breathe(0, -1)], [0.8, breathe(1, -0.4)], [1.6, breathe(0, 1)], [2.4, breathe(1, 0.4)], [3.2, breathe(0, -1)]] };
+  // 서 있기 (4 초): 발을 어깨너비로 벌려 왼발은 조금 앞·바깥으로 틀고, 체중은 주로 오른다리에 싣는다 (짝다리).
+  //   골반은 체중 다리 쪽으로 밀리고 그쪽이 올라가며, 어깨는 반대로 기운다. 무릎은 다리 IK 가 골반 높이에 맞춰 살짝 굽힌다.
+  //   그 위에 숨쉬기(가슴이 오르내림), 체중을 조금씩 옮기기, 고개를 천천히 둘러보기를 얹는다. 발은 plantFeet 가 그 자리에 고정한다.
+  const wide = S.idleWide || 1;
+  const pose = (b, w, look) => plus(S, {   // b: 숨 0..1, w: 체중 (1 = 오른다리), look: 고개 -1..1
+    rootT: [0.03 + 0.025 * w, 0.0, -0.02 - 0.008 * b], root: [0, -3.5 * w, -2 * w],
+    spine: [-1.6 * b + 1.5, 3 * w, 2.5 * w], head: [1.0 * b - 1, -1.5 * w, 5 * look],
+    LArm: [1.2 * aL * b, 1.5 + 1.5 * b, 0], RArm: [1.2 * aR * b, -1.5 - 1.5 * b, 0], LFore: [2 + 2 * b, 0, 0], RFore: [2 + 2 * b, 0, 0] });
+  const idle = { len: 4.0, loop: true, interp: 'spline',
+    feet: { L: { a: [-0.15 * wide, 0.07, ANK], yaw: 12 * D2R }, R: { a: [0.12 * wide, -0.05, ANK], yaw: -9 * D2R } },
+    keys: [[0, pose(0, 0.8, 0)], [0.9, pose(1, 0.9, 0.3)], [2.0, pose(0, 0.6, 0.6)], [2.9, pose(1, 0.75, 0)], [4.0, pose(0, 0.8, 0)]] };
   // v: 게임 속도(m/s, Players.cpp 와 맞춤), len: 한 주기(초), beta: 한 발이 땅에 있는 비율, h: 골반 높이, straight: 다리를 얼마나 펴나
   const W = { v: 1.4, len: 0.95, beta: 0.6, width: 0.1, h: 0.935, bob: 0.012, straight: 0.985, lift: 0.07, kick: 0, heel: 16, toeOff: 28,
     pelvisYaw: 5, pelvisRoll: 4, sway: 0.025, arm: 13, elbow: 10, lean: 3, twist: 6, run: false,
@@ -557,12 +563,12 @@ function plantFeet(clip, stance, hasBow) {
     const I = info[s];
     for (let i = 0; i <= n; i++) {
       const j = Math.min(n, i + 1), h = Math.max(1, j - i), sp = Math.hypot(I[j].a[0] - I[i].a[0], I[j].a[1] - I[i].a[1]) / (h * dt);
-      I[i].contact = I[i].upright && I[i].low < 0.05 && sp < 0.6;
+      I[i].contact = clip.feet ? true : I[i].upright && I[i].low < 0.05 && sp < 0.6;
     }
     let anchor = null;
     for (let i = 0; i <= n; i++) {
       if (I[i].contact) {
-        if (!anchor) anchor = { a: [I[i].a[0], I[i].a[1], ANK], yaw: I[i].yaw };
+        if (!anchor) anchor = clip.feet ? clip.feet[s] : { a: [I[i].a[0], I[i].a[1], ANK], yaw: I[i].yaw };   // 동작이 발 자리를 정해 두었으면 거기에
         I[i].tgt = anchor;
       } else anchor = null;
     }
