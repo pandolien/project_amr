@@ -620,7 +620,7 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
   //   골반·가슴 돌림과 좌우 흔들림은 실제 걸음 크기로 줄였다 (너무 크면 모델 워킹처럼 엉덩이를 흔든다)
   const W = { v: 1.4, len: 0.95, beta: 0.58, width: 0.1, h: 1.0, bob: 0, straight: 0.997, lift: 0.07, kick: 0.03, heel: 18, toeOff: 55, heelOff: 0.55, heelPow: 1.4,
     kneeCurve: [[0, 5], [0.24, 19], [0.42, 8], [0.55, 4], [0.62, 5]], hRate: 0.35, preKnee: [[0.55, 5], [0.8, 12], [1, 38]],
-    pelvisYaw: 6, pelvisRoll: 5, sway: 0.024, arm: 20, elbow: 14, lean: 1, bodyLean: 2, footBack: 0.05, twist: 7, chestBob: 1, run: false,
+    pelvisYaw: 9, pelvisRoll: 5, sway: 0.024, arm: 20, elbow: 14, lean: 1, bodyLean: 2, footBack: 0.05, twist: 5, chestBob: 1, run: false,
     B: { v: 0.98, bodyLean: -1, footBack: -0.02 }, L: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 }, R: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 } };
   const R = { v: 5.0, len: 0.66, beta: 0.3, width: 0.08, h: 0.9, bob: 0.02, straight: 0.985, lift: 0.1, kick: 0.22, heel: 8, toeOff: 35, flightUp: 0.03,
     pelvisYaw: 14, pelvisRoll: 6, sway: 0.02, arm: 34, elbow: 80, lean: 4, bodyLean: 11, footBack: 0.13, twist: 16, chestBob: 2, run: true,
