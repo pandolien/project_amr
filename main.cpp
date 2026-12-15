@@ -587,6 +587,7 @@ int PrintInfo(const Options& o) {
 #include <QAction>
 #include <QApplication>
 #include <QMouseEvent>
+#include <QCursor>
 #include <QActionGroup>
 #include <QDockWidget>
 #include <QShortcut>
@@ -1342,6 +1343,7 @@ public:
         pickAction_->setShortcutContext(Qt::ApplicationShortcut);
         QObject::connect(pickAction_, &QAction::toggled, this, [this](bool on) {
             viewer_->SetPickEnabled(on);
+            setMouseLook(!on);   // 고르기를 켜면 마우스를 풀어 준다
             log_->Info(on ? QString::fromUtf8("물체 고르기 켬 (F2 로 끔)") : QString::fromUtf8("물체 고르기 끔: 게임 화면 (F2 로 켬)"));
             if (const simul::sim::Player* me = game_->World().Find(kMe)) updateHud(me);
         });
@@ -1355,6 +1357,8 @@ public:
         playTimer_->start();
         qApp->installEventFilter(this);
         viewer_->setFocus();
+        viewer_->setMouseTracking(true);
+        QTimer::singleShot(300, this, [this]() { setMouseLook(true); });
         log_->Info(QString::fromUtf8("game2: 이 창에서 직접 합니다. WASD 이동, Shift 달리기, 마우스로 끌어 시점, F 평타, R 강공격, Space 구르기, Q 회피, 1·2·3 직업"));
     }
     void localTick() {
@@ -1394,10 +1398,56 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 끌기 시점, 휠 거리 · ←→ 돌기<br>F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · R 강공격 · Space 구르기 · Q 회피 · 1 암살자 2 창병 3 궁수<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · 우클릭/R 강공격 · Space 구르기 · Q 회피 · 1 암살자 2 창병 3 궁수<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
+    }
+    // 마우스로 시점 돌리기 (게임처럼): 커서를 숨기고 3D 화면 가운데에 묶어 둔 채, 움직인 만큼 돈다.
+    // Esc 로 풀고 3D 화면을 클릭하면 다시 잡는다. 잡은 동안 좌클릭 평타, 우클릭 강공격, 휠은 카메라 거리
+    void setMouseLook(bool on) {
+        if (!localPlay_) return;
+        if (on && viewer_->PickEnabled()) on = false;   // 물체 고르기 중에는 마우스를 잡지 않는다
+        mouseLook_ = on;
+        if (on) {
+            viewer_->setCursor(Qt::BlankCursor);
+            viewer_->grabMouse();
+            QCursor::setPos(viewer_->mapToGlobal(viewer_->rect().center()));
+        } else {
+            viewer_->releaseMouse();
+            viewer_->unsetCursor();
+        }
+        if (const simul::sim::Player* me = game_->World().Find(kMe)) updateHud(me);
+    }
+    bool localMouse(QObject* obj, QEvent* ev) {   // 마우스로 시점/공격. 처리했으면 true
+        if (!localPlay_) return false;
+        const QEvent::Type t = ev->type();
+        if (t == QEvent::WindowDeactivate && obj == this) { if (mouseLook_) setMouseLook(false); return false; }
+        if (obj != viewer_) return false;
+        if (!mouseLook_) {   // 풀려 있을 때 3D 화면을 클릭하면 다시 잡는다 (물체 고르기 중이 아니면)
+            if (t == QEvent::MouseButtonPress && !viewer_->PickEnabled() && static_cast<QMouseEvent*>(ev)->button() == Qt::LeftButton) { setMouseLook(true); return true; }
+            return false;
+        }
+        if (t == QEvent::MouseMove) {
+            const QPoint c = viewer_->rect().center();
+            const QPoint d = static_cast<QMouseEvent*>(ev)->pos() - c;
+            if (d.x() == 0 && d.y() == 0) return true;   // 가운데로 되돌린 움직임
+            const double sens = 0.0035;
+            double pitch = viewer_->CameraPitch() + d.y() * sens;
+            if (pitch < -0.25) pitch = -0.25;
+            if (pitch > 1.35) pitch = 1.35;
+            viewer_->SetCamera(viewer_->CameraTarget(), viewer_->CameraDistance(), viewer_->CameraYaw() - d.x() * sens, pitch);
+            QCursor::setPos(viewer_->mapToGlobal(c));
+            return true;
+        }
+        if (t == QEvent::MouseButtonPress) {
+            const Qt::MouseButton b = static_cast<QMouseEvent*>(ev)->button();
+            if (b == Qt::LeftButton) cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActAttack);
+            else if (b == Qt::RightButton) cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActHeavy);
+            return true;
+        }
+        if (t == QEvent::MouseButtonRelease || t == QEvent::MouseButtonDblClick || t == QEvent::ContextMenu) return true;
+        return false;   // 휠은 3D 화면이 받아 카메라 거리를 바꾼다
     }
     bool localKey(QEvent* ev) {   // game2 조작 키. 처리했으면 true
         if (!localPlay_ || (ev->type() != QEvent::KeyPress && ev->type() != QEvent::KeyRelease && ev->type() != QEvent::ShortcutOverride)) return false;
@@ -1405,6 +1455,11 @@ public:
         QKeyEvent* k = static_cast<QKeyEvent*>(ev);
         const int key = k->key();
         const bool hold = key == Qt::Key_W || key == Qt::Key_A || key == Qt::Key_S || key == Qt::Key_D || key == Qt::Key_Shift || key == Qt::Key_Left || key == Qt::Key_Right;
+        if (key == Qt::Key_Escape && mouseLook_) {   // Esc: 마우스를 풀어 메뉴를 쓸 수 있게
+            if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }
+            if (ev->type() == QEvent::KeyPress) setMouseLook(false);
+            return true;
+        }
         const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
         if (!hold && !press) return false;
         if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }   // 단축키보다 먼저 받는다
@@ -1528,6 +1583,7 @@ public:
     }
     bool eventFilter(QObject* obj, QEvent* ev) override {
         if (localKey(ev)) return true;
+        if (localMouse(obj, ev)) return true;
         if (localPlay_ && ev->type() == QEvent::FocusOut) playKeys_.clear();
         if (fpModel_ >= 0 && fpDrive_ && (ev->type() == QEvent::KeyPress || ev->type() == QEvent::KeyRelease || ev->type() == QEvent::ShortcutOverride)) {
             QKeyEvent* k = static_cast<QKeyEvent*>(ev);
@@ -2374,7 +2430,8 @@ private:
     QSet<int> playKeys_;              // 누르고 있는 키 (WASD, Shift, ←→)
     QTimer* playTimer_ = nullptr;
     QLabel* hud_ = nullptr;
-    QAction* pickAction_ = nullptr;   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
+    QAction* pickAction_ = nullptr;
+    bool mouseLook_ = false;          // game2: 마우스를 잡아 두고 움직인 만큼 시점을 돌린다   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
     QMenu* viewMenu_ = nullptr;
     int playTick_ = 0;
     GameLink* link_ = nullptr;
