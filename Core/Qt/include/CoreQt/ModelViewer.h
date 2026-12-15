@@ -147,6 +147,9 @@ public:
     bool HasGizmo() const { return !gizmo_.empty(); }
     void SetShowSelectionFrame(bool show);
     bool ShowSelectionFrame() const { return showFrame_; }
+    // 마우스 클릭으로 물체를 고르는 기능 (끄면 클릭해도 선택/물체 정보가 뜨지 않고, 끌기로 시점만 돈다. 게임 중에 쓴다)
+    void SetPickEnabled(bool on);
+    bool PickEnabled() const { return pickEnabled_; }
     void SelectModel(bool selected);            // 정적 모델 전체를 선택 (SetSelectedLink 와 함께 쓰면 링크 선택은 풀린다)
     bool ModelSelected() const { return selectedModel_; }
     bool HasSelection() const { return selectedLink_ >= 0 || selectedModel_; }
@@ -383,6 +386,7 @@ private:
     int selectedLink_;
     bool selectedModel_;
     bool showFrame_;
+    bool pickEnabled_ = true;
     ItemList gizmo_;        // 좌표계 모양 (LoadGizmo)
     bool gizmoDirty_;
     QPoint pressPos_;

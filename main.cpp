@@ -748,6 +748,7 @@ public:
         quit->setShortcut(QKeySequence::Quit);
         QObject::connect(quit, &QAction::triggered, this, &QWidget::close);
         QMenu* view = menuBar()->addMenu(QString::fromUtf8("보기"));      // 화면에 보이는 것
+        viewMenu_ = view;
         QMenu* phys = menuBar()->addMenu(QString::fromUtf8("물리"));      // 중력, 모터, 낙하
         QMenu* sensorMenu = menuBar()->addMenu(QString::fromUtf8("센서"));  // 라이다 표시
         QMenu* help = menuBar()->addMenu(QString::fromUtf8("도움말"));
@@ -1332,6 +1333,20 @@ public:
         hud_->setTextFormat(Qt::RichText);
         hud_->show();
         if (view_) view_->SetTreeVisible(false);   // 구조 창은 접어 둔다 (보기 메뉴에서 다시 켤 수 있다)
+        // 게임 중에는 캐릭터 기준으로 본다: 물체를 클릭해도 선택/물체 정보가 뜨지 않게 고르기를 꺼 둔다. F2 (보기 메뉴) 로 켜고 끈다
+        viewer_->SetPickEnabled(false);
+        pickAction_ = new QAction(QString::fromUtf8("물체 클릭해서 고르기 (게임 중)"), this);
+        pickAction_->setCheckable(true);
+        pickAction_->setChecked(false);
+        pickAction_->setShortcut(Qt::Key_F2);
+        pickAction_->setShortcutContext(Qt::ApplicationShortcut);
+        QObject::connect(pickAction_, &QAction::toggled, this, [this](bool on) {
+            viewer_->SetPickEnabled(on);
+            log_->Info(on ? QString::fromUtf8("물체 고르기 켬 (F2 로 끔)") : QString::fromUtf8("물체 고르기 끔: 게임 화면 (F2 로 켬)"));
+            if (const simul::sim::Player* me = game_->World().Find(kMe)) updateHud(me);
+        });
+        addAction(pickAction_);
+        if (viewMenu_) { viewMenu_->addSeparator(); viewMenu_->addAction(pickAction_); }
         if (const simul::sim::Player* me = game_->World().Find(kMe))
             viewer_->SetCamera(dhVector(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z + 1.4)), 7.0, me->yaw + 1.5707963, 0.35);
         playTimer_ = new QTimer(this);
@@ -1379,7 +1394,7 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 끌기 시점, 휠 거리 · ←→ 돌기<br>F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · R 강공격 · Space 구르기 · Q 회피 · 1 암살자 2 창병 3 궁수</span>");
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 끌기 시점, 휠 거리 · ←→ 돌기<br>F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · R 강공격 · Space 구르기 · Q 회피 · 1 암살자 2 창병 3 궁수<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
@@ -2359,6 +2374,8 @@ private:
     QSet<int> playKeys_;              // 누르고 있는 키 (WASD, Shift, ←→)
     QTimer* playTimer_ = nullptr;
     QLabel* hud_ = nullptr;
+    QAction* pickAction_ = nullptr;   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
+    QMenu* viewMenu_ = nullptr;
     int playTick_ = 0;
     GameLink* link_ = nullptr;
     int gameTick_ = 0;

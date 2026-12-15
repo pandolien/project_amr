@@ -548,6 +548,16 @@ void ModelViewer::SelectModel(bool selected) {
     update();
 }
 
+void ModelViewer::SetPickEnabled(bool on) {
+    pickEnabled_ = on;
+    if (!on && HasSelection()) {   // 끌 때는 지금 고른 것도 풀어서 물체 정보 창을 닫는다
+        selectedLink_ = -1;
+        selectedModel_ = false;
+        update();
+        emit selectionPicked(-1, false);
+    }
+}
+
 void ModelViewer::SetShowSelectionFrame(bool show) {
     showFrame_ = show;
     update();
@@ -2594,7 +2604,7 @@ void ModelViewer::mousePressEvent(QMouseEvent* e) {
     dragAxis_ = -1;
     dragRing_ = -1;
     dragModel_ = -1;
-    if (e->button() == Qt::LeftButton && mouseEdit_) {  // 좌표계 화살표 위에서 누르면 카메라가 아니라 물체를 움직인다
+    if (e->button() == Qt::LeftButton && mouseEdit_ && pickEnabled_) {  // 좌표계 화살표 위에서 누르면 카메라가 아니라 물체를 움직인다
         float u = 0, ringAng = 0;
         const int ringHit = hitRing(e->pos(), &ringAng);   // 링이 화살표와 겹치는 곳에서는 링을 먼저 잡는다
         const int axis = ringHit >= 0 ? -1 : hitGizmoAxis(e->pos(), &u);
@@ -2682,7 +2692,7 @@ void ModelViewer::mouseReleaseEvent(QMouseEvent* e) {
         update();
         return;
     }
-    if (dragged_) return;
+    if (dragged_ || !pickEnabled_) return;   // 고르기를 껐으면 클릭은 아무것도 하지 않는다
     bool model = false;
     const int link = PickAt(e->pos(), &model);
     selectedLink_ = link;
