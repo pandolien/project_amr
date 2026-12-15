@@ -369,8 +369,9 @@ function gait(S, aL, aR, G, dir) {
     const lean = dir === 'F' ? g.lean : dir === 'B' ? -g.lean * 0.3 : g.lean * 0.4;
     const twist = sideways ? 0 : g.twist * Math.cos(TAU * ph);    // 어깨는 골반과 반대로
     // 몸통: 골반 돌림·기울임을 되돌리고(root 에 같이 붙어 있어서), 어깨는 반대로 돌린다
-    k.spine = [base('spine')[0] - lean, -rollA * 0.8 + (sideways ? (dir === 'R' ? 3 : -3) : 0), base('spine')[2] + yaw - twist];
-    k.head = [base('head')[0] + lean * 0.6, 0, base('head')[2] + twist * 0.8];
+    k.spine = [-lean,   // 걷고 뛸 때는 싸움 자세의 숙임을 쓰지 않고 허리를 세운다 (엉덩이가 뒤로 빠지지 않게)
+       -rollA * 0.8 + (sideways ? (dir === 'R' ? 3 : -3) : 0), yaw - twist];
+    k.head = [lean * 0.6, 0, twist * 0.8];
     k.root = root;
     k.rootT = rootT;
     keys.push([ph * g.len, k]);
@@ -392,17 +393,17 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
     rootT: [0.025 * w, 0.0, -0.02 - 0.008 * b],
     LArm: [1.2 * aL * b, 1.5 + 1.5 * b, 0], RArm: [1.2 * aR * b, -1.5 - 1.5 * b, 0], LFore: [2 + 2 * b, 0, 0], RFore: [2 + 2 * b, 0, 0] }),
     root: [0, -3 * w, 0],
-    spine: [(S.spine || [0, 0, 0])[0] - 1.6 * b + 1.5, 2.5 * w, 0],
-    head: [(S.head || [0, 0, 0])[0] + 1.0 * b - 1, -1 * w, 5 * look] });
+    spine: [0.5 - 1.6 * b, 2.5 * w, 0],   // 허리를 세워 선다
+    head: [1.0 * b - 1, -1 * w, 5 * look] });
   const idle = { len: 4.0, loop: true, interp: 'spline',
     feet: { L: { a: [-0.13 * wide, 0.02, ANK], yaw: 8 * D2R }, R: { a: [0.13 * wide, -0.02, ANK], yaw: -8 * D2R } },
     keys: [[0, pose(0, 0.5, 0)], [0.9, pose(1, 0.6, 0.3)], [2.0, pose(0, 0.3, 0.5)], [2.9, pose(1, 0.45, 0)], [4.0, pose(0, 0.5, 0)]] };
   // v: 게임 속도(m/s, Players.cpp 와 맞춤), len: 한 주기(초), beta: 한 발이 땅에 있는 비율, h: 골반 높이, straight: 다리를 얼마나 펴나
-  const W = { v: 1.4, len: 0.95, beta: 0.6, width: 0.1, h: 0.935, bob: 0.012, straight: 0.985, lift: 0.07, kick: 0, heel: 16, toeOff: 28,
-    pelvisYaw: 5, pelvisRoll: 4, sway: 0.025, arm: 13, elbow: 10, lean: 3, twist: 6, run: false,
+  const W = { v: 1.4, len: 0.85, beta: 0.58, width: 0.1, h: 0.95, bob: 0.012, straight: 0.997, lift: 0.07, kick: 0, heel: 16, toeOff: 28,
+    pelvisYaw: 5, pelvisRoll: 4, sway: 0.025, arm: 13, elbow: 10, lean: 2, twist: 6, run: false,
     B: { v: 0.98 }, L: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 }, R: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 } };
-  const R = { v: 5.0, len: 0.66, beta: 0.3, width: 0.08, h: 0.88, bob: 0.02, straight: 0.97, lift: 0.1, kick: 0.22, heel: 8, toeOff: 35, flightUp: 0.03,
-    pelvisYaw: 8, pelvisRoll: 4, sway: 0.015, arm: 34, elbow: 80, lean: 12, twist: 9, run: true,
+  const R = { v: 5.0, len: 0.66, beta: 0.3, width: 0.08, h: 0.9, bob: 0.02, straight: 0.985, lift: 0.1, kick: 0.22, heel: 8, toeOff: 35, flightUp: 0.03,
+    pelvisYaw: 8, pelvisRoll: 4, sway: 0.015, arm: 34, elbow: 80, lean: 8, twist: 9, run: true,
     B: { v: 3.0 }, L: { v: 1.8, len: 0.5, beta: 0.65, width: 0.27, lift: 0.1, kick: 0.05, h: 0.87 }, R: { v: 1.8, len: 0.5, beta: 0.65, width: 0.27, lift: 0.1, kick: 0.05, h: 0.87 } };   // 옆으로 뛰기는 발이 엇갈리지 않게 보폭을 줄였다 (조금 미끄러짐)
   // 8 방향: 앞·뒤·왼쪽·오른쪽 네 동작을 만들고, 대각선은 게임이 이웃한 둘을 섞는다 (위상을 맞춰 섞는다)
   const out = { Idle: idle };
