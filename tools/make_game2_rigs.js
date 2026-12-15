@@ -994,6 +994,7 @@ function buildCharacter(name, parts, stance, clips) {
   const pdir = path.join(outDir, name + '_parts'); fs.mkdirSync(pdir, { recursive: true });
   names.forEach((j, i) => {
     const m = parts[j], W = restW[j], pp = [], nn = [];
+    if (!m.p.length) m.tri([0, 0, 0], [0, 0, 0], [0, 0, 0], 0);   // 아직 조각을 안 붙인 마디: 보이지 않는 점 하나 (엔진이 마디 오브젝트를 하나씩 올리므로)
     for (let k = 0; k < m.p.length; k += 3) {
       // m.p 는 GLB 좌표 -> 엔진 좌표로 되돌려 자세를 적용하고 다시 GLB 로
       const v = [m.p[k], -m.p[k + 2], m.p[k + 1]], n = [m.n[k], -m.n[k + 2], m.n[k + 1]];

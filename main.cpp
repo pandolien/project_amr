@@ -47,6 +47,7 @@ struct Options {
     simul::String patrolFile;   // --patrol 파일: 지점 파일대로 이름이 같은 모델이 걷는다 (막히면 A* 로 비킴)
     int servePort = 0;          // --serve 포트: 웹 접속 게이트웨이(web/server.js)가 붙는 포트. 웹 접속자가 엔진의 오브젝트로 올라온다
     simul::String dataDir;      // 마을 데이터(Data/Object)가 있는 폴더 (마을을 열 때 정해진다)
+    bool newBody = false;       // --newbody: game2 의 세 직업 모두 새로 만드는 몸(base_parts, 뼈대에 조각을 하나씩 붙여 가는 중)으로 올린다
     bool game2 = false;         // --game2: PvP 파밍 게임 맵(Data/Object/game2)을 연다. --serve 와 같이 쓰면 웹 접속자가 직업 캐릭터(마디 인형)로 올라온다
     bool npc = false;           // --npc: 마을에 주민(NPC) 4명도 같이 연다 (기본은 마을 지도만)
     bool empty = false;         // --empty: 아무것도 열지 않고 시작 (기본은 파일을 안 주면 마을을 연다)
@@ -335,6 +336,7 @@ int ParseArgs(int argc, char** argv, Options* o) {
         if (a == "--empty") { o->empty = true; continue; }
         if (a == "--npc") { o->npc = true; continue; }
         if (a == "--game2") { o->game2 = true; continue; }
+        if (a == "--newbody") { o->game2 = true; o->newBody = true; continue; }
         if (a == "--serve") { o->servePort = (hasNext && atoi(argv[i + 1]) > 0) ? atoi(argv[++i]) : 9000; continue; }
         if (a == "--no-chat") { o->noChat = true; continue; }
         if (a == "--no-llm") { o->noLlm = true; continue; }
@@ -1238,8 +1240,9 @@ public:
             for (int c = 0; c < simul::sim::PlayerWorld::kClasses; c++) {
                 simul::Array<unsigned char> pb;
                 simul::String perr;
-                const simul::String sub = simul::String(kNames[c]) + "_parts/";
-                if (!simul::ReadAllBytes(dir + "/chars/" + sub + kNames[c] + "_anim.txt", &pb, &perr) || pb.empty() ||
+                const char* nm = o.newBody ? "base" : kNames[c];   // --newbody: 새 몸(마디마다 따로 된 오브젝트)으로
+                const simul::String sub = simul::String(nm) + "_parts/";
+                if (!simul::ReadAllBytes(dir + "/chars/" + sub + nm + "_anim.txt", &pb, &perr) || pb.empty() ||
                     !game_->LoadClassPuppet(c, simul::String(reinterpret_cast<const char*>(&pb[0]), pb.size()), sub))
                     logError(QString::fromUtf8("%1_anim.txt 를 읽을 수 없습니다 (node tools/make_game2_rigs.js)").arg(kNames[c]));
             }

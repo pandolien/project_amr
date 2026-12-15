@@ -42,6 +42,7 @@ if /i "%~1"=="--debug"      (set "BUILD_TYPE=Debug" & shift & goto parse)
 if /i "%~1"=="--web"        (set "WEB_ONLY=1"   & shift & goto parse)
 if /i "%~1"=="--no-web"     (set "USE_WEB=0"    & shift & goto parse)
 if /i "%~1"=="--game2"      (set "GAME2=1"      & shift & goto parse)
+if /i "%~1"=="--newbody"    (set "GAME2=1"      & set "NEWBODY=1" & shift & goto parse)
 if /i "%~1"=="-h"           goto usage
 if /i "%~1"=="--help"       goto usage
 if "%~1"=="--" (shift & goto collect)
@@ -64,6 +65,7 @@ echo   --debug       build Debug (default Release)
 echo   --web         start only the web server ^(http://localhost:8080^), no 3D window
 echo   --no-web      do not start the web server ^(default: it starts in its own window^)
 echo   --game2       the PvP looting game ^(game2^) in the 3D window, no web server
+echo   --newbody     game2 with the new body being built piece by piece ^(each piece is its own object^)
 exit /b 0
 
 :parsed
@@ -172,6 +174,7 @@ if "%DO_TEST%"=="1" goto runtests
 rem game2 is played in the 3D window itself; the web server is not started (run.bat --game2 --web still serves it to browsers)
 if "%GAME2%"=="1" (
     set "APP_ARGS=!APP_ARGS! --game2"
+    if "%NEWBODY%"=="1" set "APP_ARGS=!APP_ARGS! --newbody"
     set "WEB_ARGS= --game2"
     set "USE_WEB=0"
 )
