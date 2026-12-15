@@ -1433,7 +1433,18 @@ public:
         const double yaw = camYaw - 1.5707963;
         const int fwd = (playKeys_.contains(Qt::Key_W) ? 1 : 0) - (playKeys_.contains(Qt::Key_S) ? 1 : 0);
         const int side = (playKeys_.contains(Qt::Key_D) ? 1 : 0) - (playKeys_.contains(Qt::Key_A) ? 1 : 0);
-        game_->World().SetInput(kMe, fwd, side, playKeys_.contains(Qt::Key_Shift) ? 1 : 0, yaw);
+        const int run = playKeys_.contains(Qt::Key_Shift) ? 1 : 0;
+        if (lockId_) {
+            // 록온: 몸은 상대(카메라 앞)를 보고, 키대로 앞·뒤·옆·대각선으로 걷는다
+            game_->World().SetInput(kMe, fwd, side, run, yaw);
+        } else if (fwd != 0 || side != 0) {
+            // 록온이 아니면: 몸이 가려는 방향으로 돌아서 앞으로 걷는다 (서버가 몸을 빠르게 돌린다)
+            const double fx = sin(yaw), fy = -cos(yaw), rx = -cos(yaw), ry = -sin(yaw);
+            const double dx = fx * fwd + rx * side, dy = fy * fwd + ry * side;
+            game_->World().SetInput(kMe, 1, 0, run, atan2(dx, -dy));
+        } else {
+            game_->World().SetInput(kMe, 0, 0, run, me->yaw);   // 멈추면 지금 보는 방향 그대로
+        }
         // 허수아비는 나를 본다
         const int ids[2] = {kDummyA, kDummyB};
         for (int k = 0; k < 2; k++)

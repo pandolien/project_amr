@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // game2 캐릭터 3종(암살자, 창병, 궁수)을 '마디 인형'으로 만들고 동작을 붙인다.
-//   몸을 14 마디로 나눈다 (군인 마디 인형 human_anim.txt 와 같은 순서):
-//     hips(몸통) head LArm LFore LHand RArm RFore RHand LUpLeg LLeg LFoot RUpLeg RLeg RFoot  (+ 궁수는 15 번째 마디 GreatBow)
+//   몸을 17 마디로 나눈다 (골반과 가슴이 따로, 발가락 따로):
+//     hips(골반) chest(가슴) head LArm LFore LHand RArm RFore RHand LUpLeg LLeg LFoot RUpLeg RLeg RFoot LToe RToe  (+ 궁수는 GreatBow)
 //   동작 9종: Idle Walk Run Attack Dodge DashAttack Roll RollAttack HeavyAttack
 // 출력 (Data/Object/game2/chars/):
 //   <이름>_rig.glb            마디가 부모-자식으로 이어진 모델 + glTF 동작 9개 (웹 three.js AnimationMixer 로 바로 재생)
@@ -37,23 +37,40 @@ const gV = (v) => [v[0], v[2], -v[1]];
 const gQ = (q) => [q[0], q[2], -q[1], q[3]];
 
 // ---------------------------------------------------------------- 뼈대 (서 있는 자세에서 부모 기준 위치)
-const J = ['hips', 'head', 'LArm', 'LFore', 'LHand', 'RArm', 'RFore', 'RHand', 'LUpLeg', 'LLeg', 'LFoot', 'RUpLeg', 'RLeg', 'RFoot'];
-const PARENT = { head: 'hips', LArm: 'hips', LFore: 'LArm', LHand: 'LFore', RArm: 'hips', RFore: 'RArm', RHand: 'RFore', LUpLeg: 'hips', LLeg: 'LUpLeg', LFoot: 'LLeg', RUpLeg: 'hips', RLeg: 'RUpLeg', RFoot: 'RLeg', GreatBow: 'hips' };
-const HIP_Z = 0.95;
+// 골반(hips)과 가슴(chest)을 나눴다: 골반은 다리와 함께 돌고 기울고, 가슴은 그 위에서 따로 돈다 (걸을 때 어깨가 골반과 반대로).
+// 발은 발목(Foot)과 발가락(Toe)으로 나눴다: 발끝으로 차고 나갈 때 발가락은 땅에 붙은 채 꺾인다.
+const J = ['hips', 'chest', 'head', 'LArm', 'LFore', 'LHand', 'RArm', 'RFore', 'RHand', 'LUpLeg', 'LLeg', 'LFoot', 'RUpLeg', 'RLeg', 'RFoot', 'LToe', 'RToe'];
+const PARENT = { chest: 'hips', head: 'chest', LArm: 'chest', LFore: 'LArm', LHand: 'LFore', RArm: 'chest', RFore: 'RArm', RHand: 'RFore', LUpLeg: 'hips', LLeg: 'LUpLeg', LFoot: 'LLeg', RUpLeg: 'hips', RLeg: 'RUpLeg', RFoot: 'RLeg', LToe: 'LFoot', RToe: 'RFoot', GreatBow: 'chest' };
+const HIP_Z = 0.95, CHEST_Z = 0.12;   // 가슴 관절 = 골반 위 0.12 m (허리)
+const BALL = [0, 0.09, -0.08];        // 발볼 (발가락 관절, 발목 기준)
 const OFF = {
-  hips: [0, 0, HIP_Z], head: [0, 0, 0.53],
-  LArm: [-0.22, 0, 0.45], LFore: [0, 0, -0.27], LHand: [0, 0, -0.25],
-  RArm: [0.22, 0, 0.45], RFore: [0, 0, -0.27], RHand: [0, 0, -0.25],
+  hips: [0, 0, HIP_Z], chest: [0, 0, CHEST_Z], head: [0, 0, 0.53 - CHEST_Z],
+  LArm: [-0.22, 0, 0.45 - CHEST_Z], LFore: [0, 0, -0.27], LHand: [0, 0, -0.25],
+  RArm: [0.22, 0, 0.45 - CHEST_Z], RFore: [0, 0, -0.27], RHand: [0, 0, -0.25],
   LUpLeg: [-0.1, 0, -0.03], LLeg: [0, 0, -0.42], LFoot: [0, 0, -0.42],
   RUpLeg: [0.1, 0, -0.03], RLeg: [0, 0, -0.42], RFoot: [0, 0, -0.42],
+  LToe: BALL, RToe: BALL,
   GreatBow: [0, 0, 0],
 };
+// 골반 메시에 그린 것 가운데 허리(골반 위 0.1 m)보다 높이 걸친 삼각형은 가슴으로 옮긴다 (망토·겉옷·등짐은 가슴을 따라 돈다)
+function splitTorso(P) {
+  const src = P.hips, keep = new Mesh();
+  for (let i = 0; i < src.p.length; i += 9) {
+    const up = src.p[i + 2] > 0.1 || src.p[i + 5] > 0.1 || src.p[i + 8] > 0.1;
+    const dst = up ? P.chest : keep;
+    for (let k = 0; k < 9; k++) { dst.p.push(src.p[i + k] - (up && k % 3 === 2 ? CHEST_Z : 0)); dst.n.push(src.n[i + k]); dst.c.push(src.c[i + k]); }
+  }
+  P.hips = keep;
+  return P;
+}
 
 // ---------------------------------------------------------------- 공통 몸 (마디마다 관절이 원점)
 function body(C) {   // C: 색. 마디 이름 -> Mesh
   const P = {}; J.forEach((j) => { P[j] = new Mesh(); });
   // 몸통: 골반(원점)에서 어깨까지
-  P.hips.frustum(0, 0, C.waistR || 0.17, C.chestR || 0.21, -0.08, 0.47, C.torso, 10, C.torsoSy || 0.68);
+  const wR = C.waistR || 0.17, cR = C.chestR || 0.21, midR = wR + (cR - wR) * (0.2 / 0.55);
+  P.hips.frustum(0, 0, wR, midR, -0.08, 0.1, C.torso, 10, C.torsoSy || 0.68);       // 허리 (골반)
+  P.hips.frustum(0, 0, midR - 0.004, cR, 0.08, 0.47, C.torso, 10, C.torsoSy || 0.68); // 가슴 (아래 splitTorso 가 가슴으로 옮긴다)
   P.hips.frustum(0, 0, (C.waistR || 0.17) + 0.012, (C.waistR || 0.17) + 0.012, -0.03, 0.04, C.belt, 10, (C.torsoSy || 0.68) + 0.05);
   P.hips.frustum(0, 0, 0.1, 0.09, 0.44, 0.55, C.neck || C.skin, 8);   // 목
   // 머리 (목 관절이 원점)
@@ -69,7 +86,8 @@ function body(C) {   // C: 색. 마디 이름 -> Mesh
     P[s + 'UpLeg'].limb([0, 0, 0], [0, 0, -0.42], C.thighR || 0.078, C.legs);
     P[s + 'UpLeg'].ball(0, 0, 0, (C.thighR || 0.078) + 0.005, C.legs);
     P[s + 'Leg'].limb([0, 0, 0], [0, 0, -0.38], 0.066, C.legs2 || C.legs);
-    P[s + 'Foot'].box(-0.058, -0.075, -0.08, 0.058, 0.16, 0.2, C.boot);   // 장화 (발목 위까지)
+    P[s + 'Foot'].box(-0.058, -0.075, -0.08, 0.058, 0.095, 0.2, C.boot);   // 장화 (발목 위까지)
+    P[s + 'Toe'].box(-0.056, 0.0, 0.0, 0.056, 0.07, 0.075, C.boot);         // 장화 앞코 (발볼에서 꺾인다)
   }
   return P;
 }
@@ -218,14 +236,14 @@ const ARCHER_STANCE = {   // 석궁을 오른쪽 허리에서 앞으로, 왼손�
   bow: 0, levelR: true,
 };
 // 특대궁 위치: 등(bow=0) / 왼손(bow=1)
-const BOW_BACK = { t: [0.02, -0.5, 0.17], q: qAxis([0, 1, 0], 0.45) };
+const BOW_BACK = { t: [0.02, -0.5, 0.17 - CHEST_Z], q: qAxis([0, 1, 0], 0.45) };
 const BOW_IN_HAND = { t: [0, 0, -0.06], q: [0, Math.SQRT1_2, Math.SQRT1_2, 0] };   // 손 기준: 긴 축 -> 손 +y, 시위 쪽 -> 손 +z
 
 // ---------------------------------------------------------------- 동작 정의
 // 키 = [시각(초), {관절: [x,y,z], root: [x,y,z], rootT: [x,y,z], spine: [...], bow: 0~1}]. 키에 없는 관절은 자세(stance) 값.
 const lerp = (a, b, u) => a + (b - a) * u;
 const ease = (u) => u * u * (3 - 2 * u);
-const CH = ['root', 'rootT', 'spine', ...J.slice(1), 'bow'];
+const CH = ['root', 'rootT', 'spine', ...J.slice(1).filter((j) => j !== 'chest'), 'bow'];   // 가슴은 spine 값으로 움직인다
 function fullPose(stance, key) {
   const p = {};
   for (const c of CH) p[c] = key[c] !== undefined ? key[c] : (stance[c] !== undefined ? stance[c] : (c === 'bow' ? 0 : [0, 0, 0]));
@@ -262,7 +280,7 @@ const plus = (stance, d) => { const o = {}; for (const k of Object.keys(d)) { co
 //   골반: 딛는 다리 위에서 가장 높고(걷기), 앞뒤로 조금 돌고(yaw), 들린 다리 쪽으로 살짝 처진다. 몸통·어깨는 반대로 돈다.
 // dir: 'F' 앞, 'B' 뒤 (앞 걸음을 거꾸로), 'L'/'R' 옆걸음 (두 발이 엇갈리지 않게 넓게 서서)
 const LEG_T = 0.42, LEG_S = 0.42, ANK = 0.08;   // 넓적다리, 종아리, 발목 높이(발바닥에서)
-const HEEL = [0, -0.075, -0.08], TOE = [0, 0.16, -0.08];
+const HEEL = [0, -0.075, -0.08], TOE = BALL;   // 발끝으로 설 때는 발볼이 축 (발가락은 땅에 붙어 꺾인다)
 function legIK(v) {   // 골반 기준 엉덩이→발목 벡터 v → [넓적다리 x, 벌림 y, 무릎]
   const r = Math.hypot(v[0], v[2]);
   const b = Math.atan2(-v[0], -v[2]);
@@ -285,11 +303,11 @@ function footAt(f, g, m, side) {   // 위상 f(0=뒤꿈치 딛기)에서 발목 
     return { a: add(pv, back), p: pitch };
   };
   const hs = roll ? g.heel * D2R : 0, to = roll ? g.toeOff * D2R : 0;
-  const stanceStart = () => P(D / 2, hs, HEEL), stanceEnd = () => P(-D / 2, -to, TOE);
+  const stanceStart = () => P(D / 2, hs, HEEL), stanceEnd = () => ({ ...P(-D / 2, -to, TOE), toe: to });
   if (f < g.beta) {
     const s = f / g.beta, u = D / 2 - D * s;
     if (roll && s < 0.18) { const w = 1 - s / 0.18; return P(u, hs * w * w, HEEL); }        // 뒤꿈치로 닿아 발바닥을 내림
-    if (roll && s > 0.62) { const w = (s - 0.62) / 0.38; return P(u, -to * w * w, TOE); }   // 뒤꿈치 들고 발끝으로
+    if (roll && s > 0.62) { const w = (s - 0.62) / 0.38; return { ...P(u, -to * w * w, TOE), toe: to * w * w }; }   // 뒤꿈치 들고 발볼로 (발가락은 땅에 수평)
     return P(u, 0, HEEL);
   }
   const s = (f - g.beta) / (1 - g.beta), e = smooth(s);
@@ -299,7 +317,7 @@ function footAt(f, g, m, side) {   // 위상 f(0=뒤꿈치 딛기)에서 발목 
   const kick = g.kick * Math.sin(Math.PI * Math.min(1, s * 1.6));                // 뛰기: 발뒤꿈치를 엉덩이 쪽으로 차올림
   a[2] += lift + kick * 0.6; a[0] -= m[0] * kick; a[1] -= m[1] * kick;
   const p = lerp(A0.p, A1.p, smooth(Math.min(1, s * 1.25)));
-  return { a, p };
+  return { a, p, toe: to * (1 - smooth(Math.min(1, s * 2.5))) };   // 땅을 떠나면 발가락이 펴진다
 }
 function gait(S, aL, aR, G, dir) {
   dir = dir || 'F';
@@ -336,6 +354,7 @@ function gait(S, aL, aR, G, dir) {
       k[side + 'UpLeg'] = [a / D2R, b / D2R, 0];
       k[side + 'Leg'] = [-kn / D2R, 0, 0];
       k[side + 'Foot'] = [(F.p - a + kn) / D2R, -b / D2R - rollA, 0];
+      k[side + 'Toe'] = [(F.toe || 0) / D2R, 0, 0];
     }
     const base = (j) => (S[j] || [0, 0, 0]);
     // 팔: 힘을 빼고 다리와 반대로 (왼발 앞 → 오른팔 앞). 다리보다 조금 늦게, 앞으로 조금 더. 아래팔은 앞으로 갈 때만 살짝 더 굽힌다
@@ -496,17 +515,14 @@ const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.
 function localPoses(pose, hasBow) {
   const L = {};
   const qSpine = qEuler(pose.spine), qRoot = qEuler(pose.root);
-  L.hips = { t: add(OFF.hips, pose.rootT), q: qMul(qRoot, qSpine) };
-  for (const j of J.slice(1)) {
-    let q = qEuler(pose[j]);
-    if (j === 'LUpLeg' || j === 'RUpLeg') q = qMul(qInv(qSpine), q);   // 다리는 몸통 숙임과 상관없이 골반 기준
-    L[j] = { t: OFF[j], q };
-  }
+  L.hips = { t: add(OFF.hips, pose.rootT), q: qRoot };
+  L.chest = { t: OFF.chest, q: qSpine };
+  for (const j of J.slice(2)) L[j] = { t: OFF[j], q: qEuler(pose[j]) };
   if (hasBow) {
-    // 손에 쥔 활의 자세를 몸통 기준으로 구해 등 자세와 섞는다
-    const W = {}; W.hips = L.hips;
+    // 손에 쥔 활의 자세를 가슴 기준으로 구해 등 자세와 섞는다
+    const W = { chest: L.chest };
     for (const j of ['LArm', 'LFore', 'LHand']) W[j] = tMul(W[PARENT[j]], L[j]);
-    const inHand = tMul(tInv(W.hips), tMul(W.LHand, BOW_IN_HAND));
+    const inHand = tMul(tInv(W.chest), tMul(W.LHand, BOW_IN_HAND));
     const u = Math.min(1, Math.max(0, pose.bow));
     L.GreatBow = { t: BOW_BACK.t.map((v, k) => lerp(v, inHand.t[k], u)), q: qSlerpN(BOW_BACK.q, inHand.q, u) };
   }
@@ -609,6 +625,7 @@ const EDIT_FILE = path.join(outDir, 'anim_edits.json');
 const edits = fs.existsSync(EDIT_FILE) ? JSON.parse(fs.readFileSync(EDIT_FILE, 'utf8')) : {};
 const animKeys = { channels: CH, joints: J, parent: PARENT, off: OFF, bowBack: BOW_BACK, bowInHand: BOW_IN_HAND, chars: {} };
 function build(name, parts, stance, clips) {
+  parts = splitTorso(parts);
   const ed = edits[name] || {};
   for (const cn of Object.keys(ed)) { clips[cn] = ed[cn]; console.log('  고친 동작 적용: ' + name + ' ' + cn); }
   const out = {};

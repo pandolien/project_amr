@@ -61,7 +61,11 @@ struct Player {
     double actYaw;          // 구르기처럼 몸을 가는 방향으로 돌리는 동작의 몸 방향
     bool actHit;            // 이번 동작의 판정을 이미 했는가
     double actCd;           // 다음 회피/구르기까지 남은 시간 (s)
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
+    double mvx, mvy;        // game2: 지금 움직이는 속도 (m/s). 입력 속도로 서서히 다가간다 (출발·멈춤이 부드럽게)
+    Array<double> poseOut;  // game2 화면: 지난 틱에 마디마다 놓은 자세 (마디 x 7). 동작이 바뀌면 여기서 새 동작으로 부드럽게 넘어간다
+    String poseKey;         // game2 화면: 지난 틱의 동작 이름 (Idle / Walk / Run / 공격 이름)
+    double poseBlend;       // game2 화면: 동작이 바뀐 뒤 섞어 넘어가는 시간이 얼마나 남았나 (s)
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.

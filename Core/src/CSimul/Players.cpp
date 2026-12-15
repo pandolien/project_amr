@@ -947,7 +947,15 @@ void PlayerWorld::Step(double dt) {
             }
             continue;
         }
-        p.yaw = p.inYaw;
+        if (p.cls >= 0) {   // game2: 몸은 바라볼 방향으로 빠르게 돌지만 한 번에 휙 돌지는 않는다 (초당 12 라디안까지)
+            double d = p.inYaw - p.yaw;
+            while (d > kPi) d -= 2 * kPi;
+            while (d < -kPi) d += 2 * kPi;
+            const double lim = 12.0 * dt;
+            p.yaw += d > lim ? lim : (d < -lim ? -lim : d);
+        } else {
+            p.yaw = p.inYaw;
+        }
         for (int k = 0; k < kWeapons; k++) if (p.cd[k] > 0) p.cd[k] -= dt;
         if (p.swing > 0) { p.swing -= dt; if (p.swing < 0) p.swing = 0; }
         p.sinceHit += dt;
@@ -968,16 +976,28 @@ void PlayerWorld::Step(double dt) {
         if (p.actCd > 0) p.actCd -= dt;
         if (p.act != kActNone && p.cls >= 0) {   // game2 동작 중: 입력 대신 동작이 몸을 옮긴다
             if (p.act == kActRoll || p.act == kActRollAttack) p.yaw = p.actYaw;
+            p.mvx = p.mvy = 0;
             stepAct(p, i, dt);
+        } else if (p.cls >= 0) {   // game2: 입력 속도로 서서히 다가간다 (출발 약 0.15 초, 멈춤 약 0.1 초)
+            double wx = 0, wy = 0;
+            if (p.fwd != 0 || p.side != 0) {
+                const double fx = sin(p.yaw), fy = -cos(p.yaw), rx = -cos(p.yaw), ry = -sin(p.yaw);
+                wx = fx * p.fwd + rx * p.side; wy = fy * p.fwd + ry * p.side;
+                const double n = sqrt(wx * wx + wy * wy);
+                double sp = p.run ? run_ : 1.4;   // 걷기는 사람 걸음 빠르기 (걷기 동작의 보폭과 맞춤)
+                if (p.fwd <= 0) sp *= p.run ? 0.6 : 0.7;   // 뒤·옆은 느리게
+                wx = wx / n * sp; wy = wy / n * sp;
+            }
+            const bool speedUp = wx * wx + wy * wy > p.mvx * p.mvx + p.mvy * p.mvy;
+            const double k = 1.0 - exp(-dt / (speedUp ? 0.07 : 0.045));
+            p.mvx += (wx - p.mvx) * k; p.mvy += (wy - p.mvy) * k;
+            if (wx == 0 && wy == 0 && p.mvx * p.mvx + p.mvy * p.mvy < 0.01) p.mvx = p.mvy = 0;
+            if (p.mvx != 0 || p.mvy != 0) moveBy(i, p.mvx * dt, p.mvy * dt);
         } else if (p.fwd != 0 || p.side != 0) {
             const double fx = sin(p.yaw), fy = -cos(p.yaw), rx = -cos(p.yaw), ry = -sin(p.yaw);
             double vx = fx * p.fwd + rx * p.side, vy = fy * p.fwd + ry * p.side;
             const double n = sqrt(vx * vx + vy * vy);
             double step = (p.run ? run_ : walk_) * dt;
-            if (p.cls >= 0) {   // game2: 걷기는 사람 걸음 빠르기(1.4 m/s, 걷기 동작의 보폭과 맞춤). 뒤·옆은 느리게 (걷기 0.7 배, 뛰기 0.6 배)
-                if (!p.run) step = 1.4 * dt;
-                if (p.fwd <= 0) step *= p.run ? 0.6 : 0.7;
-            }
             vx = vx / n * step;
             vy = vy / n * step;
             moveBy(i, vx, vy);
@@ -1114,6 +1134,15 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     double lift = 0;
     if (p->dead) { base = base * dhQuat::FromAxisAngle(1.5707963f, dhVector(1, 0, 0)); lift = 0.2; }   // 쓰러지면 눕는다
     haveHand_ = false;
+    // game2: 동작이 바뀌면(서기→걷기, 걷기→뛰기, 공격 시작 등) 지난 자세에서 새 동작으로 잠깐 섞어 넘어간다 (뚝 끊기지 않게)
+    if (game2) {
+        if (p->poseKey != want) { p->poseKey = want; p->poseBlend = acting ? 0.12 : 0.25; }
+        if (p->poseOut.size() != static_cast<size_t>(pu.parts) * 7) { p->poseOut.resize(static_cast<size_t>(pu.parts) * 7, 0.0); p->poseBlend = 0; }
+    }
+    const bool fading = game2 && p->poseBlend > 0;
+    const double fadeK = fading ? 1.0 - exp(-dt / (acting ? 0.035 : 0.07)) : 1.0;
+    if (game2 && p->poseBlend > 0) p->poseBlend -= dt;
+    const int handPart = game2 ? 8 : 7;   // 오른손 마디 번호 (game2 인형은 가슴 마디가 하나 더 있다)
     for (int k = 0; k < pu.parts && k <= static_cast<int>(p->partModels.size()); k++) {
         const Handle h = e.Find(k == 0 ? p->model : p->partModels[static_cast<size_t>(k - 1)]);
         if (h.slot < 0) continue;
@@ -1130,12 +1159,24 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
             n = sqrt(n);
             for (int c = 3; c < 7; c++) o[c] /= n;
         }
+        if (game2) {
+            double* last = &p->poseOut[static_cast<size_t>(k) * 7];
+            if (fading) {
+                for (int c = 0; c < 3; c++) o[c] = last[c] + (o[c] - last[c]) * fadeK;
+                const double dot = o[3] * last[3] + o[4] * last[4] + o[5] * last[5] + o[6] * last[6], sg = dot < 0 ? -1.0 : 1.0;
+                double n = 0;
+                for (int c = 3; c < 7; c++) { o[c] = last[c] * sg + (o[c] - last[c] * sg) * fadeK; n += o[c] * o[c]; }
+                n = sqrt(n);
+                if (n > 1e-9) for (int c = 3; c < 7; c++) o[c] /= n;
+            }
+            for (int c = 0; c < 7; c++) last[c] = o[c];
+        }
         // GLB 좌표(위 +Y, 앞 +Z) -> 엔진 좌표(위 +Z, 앞 -Y): (x, y, z) -> (x, -z, y)
         const dhVector t = base.Rotate(dhVector(static_cast<float>(o[0]), static_cast<float>(-o[2]), static_cast<float>(o[1])));
         const dhQuat q = base * dhQuat(static_cast<float>(o[3]), static_cast<float>(-o[5]), static_cast<float>(o[4]), static_cast<float>(o[6]));
         const double px = p->x + t.x, py = p->y + t.y, pz = p->z + t.z + lift;
         e.SetPose(h, dhPose(dhVector(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pz)), q));
-        if (k == 7) {   // 오른손 마디: 무기를 쥐는 자리 (손목 근처에서 손바닥 쪽으로 조금)
+        if (k == handPart) {   // 오른손 마디: 무기를 쥐는 자리 (손목 근처에서 손바닥 쪽으로 조금)
             const dhVector grip = q.Rotate(dhVector(0.0f, 0.0f, -0.12f));
             hand_[0] = px + grip.x; hand_[1] = py + grip.y; hand_[2] = pz + grip.z;
             haveHand_ = true;
