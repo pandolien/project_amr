@@ -57,7 +57,7 @@ const OFF = {
 };
 // 골반 메시에 그린 몸통·옷·등짐을 높이로 잘라 세 마디에 나눠 붙인다: 허리 아래 = 골반, 허리~명치 = 배, 그 위 = 가슴
 //   (긴 망토나 겉옷도 아랫단은 골반을, 가운데는 배를, 윗부분은 가슴을 따라가 몸통이 한 덩어리로 돌지 않는다)
-const BANDS = [['hips', -1e9, 0.075, 0], ['belly', 0.045, 0.215, BELLY_Z], ['chest', 0.185, 1e9, CHEST_Z]];   // 이음매가 벌어지지 않게 1.5 cm 씩 겹친다
+const BANDS = [['hips', -1e9, BELLY_Z, 0], ['belly', BELLY_Z, CHEST_Z, BELLY_Z], ['chest', CHEST_Z, 1e9, CHEST_Z]];   // 관절 높이에서 딱 자른다 (몸통 조각과 같은 경계)
 function clipBand(V, lo, hi) {   // V: 꼭짓점 [{p,n,c}] 다각형을 lo <= z <= hi 로 자른다
   const cut = (poly, keep, at) => {
     const out = [];
@@ -152,16 +152,21 @@ function body(C) {   // C: 색. 마디 이름 -> Mesh
     [0.47, 0.1, 0.07, 0, -0.008],       // 승모근 (어깨에서 목으로 비스듬히)
     [0.49, 0.06, 0.055, 0, -0.005],
   ].map((s) => [s[0], s[1] * (s[0] < 0.17 ? ww : bw), s[2] * bd, s[3], s[4] * bd]);
-  P.hips.loft(T, C.torso, 16);
+  // 몸통은 골반·배·가슴 세 오브젝트로 관절 높이에서 딱 자른다 (서로 파고들지 않고, 경계 안쪽에 둥근 마디를 넣어 비틀어도 속이 비어 보이지 않는다)
+  //   골반 조각 = 골반 관절 아래 ~ 배 관절(골반 위 12 cm), 배 조각 = 배 관절 ~ 가슴 관절(26 cm), 가슴 조각 = 가슴 관절 ~ 어깨 (목은 머리 조각)
+  const secAt = (z) => { for (let k = 0; k + 1 < T.length; k++) if (z <= T[k + 1][0]) { const u = (z - T[k][0]) / (T[k + 1][0] - T[k][0]); return T[k].map((v, q) => v + (T[k + 1][q] - v) * u); } return T[T.length - 1].slice(); };
+  const piece = (lo, hi, dz) => { const zs = [lo, ...T.map((t) => t[0]).filter((z) => z > lo && z < hi), hi]; return zs.map((z) => { const q = secAt(z); q[0] = z - dz; return q; }); };
+  const SEAM = C.seam || C.belt;
+  P.hips.loft(piece(-0.11, BELLY_Z - 0.004, 0), C.torso, 20);
+  { const q = secAt(BELLY_Z); P.belly.ell(0, q[4], 0, q[1] * 0.9, q[2] * 0.9, 0.03, SEAM, 20, 8); }   // (골반 조각 쪽 P.hips 는 splitTorso 가 높이로 자르므로 경계 마디는 배 조각에 둔다)
+  P.belly.loft(piece(BELLY_Z, CHEST_Z - 0.004, BELLY_Z), C.torso, 20);
+  { const q = secAt(CHEST_Z); P.belly.ell(0, q[4], CHEST_Z - BELLY_Z, q[1] * 0.9, q[2] * 0.9, 0.03, SEAM, 20, 8); }
+  { const top = piece(CHEST_Z + 0.004, 0.43, CHEST_Z); const q = secAt(0.43); top.push([0.465 - CHEST_Z, q[1] * 0.72, q[2] * 0.8, 0, q[4] - 0.006]); P.chest.loft(top, C.torso, 20); }
   // 허리띠: 골반 위 허리에 두른다
   P.hips.loft([[-0.03, 0.158 * ww + 0.008, 0.106 * bd + 0.008, 0, -0.01 * bd], [0.035, 0.15 * ww + 0.008, 0.102 * bd + 0.008, 0, -0.006 * bd]], C.belt, 16);
-  // 목: 몸통(가슴 마디)에 붙인다. 가슴 속에서 시작해 머리 속까지 올라가 있어, 고개를 돌리거나 숙여도 목은 몸과 같이 있고 머리와 사이가 벌어지지 않는다
-  //   목 아랫부분은 가슴에, 윗부분은 머리에 붙이고 이음매(목 관절 = 머리 원점)에 둥근 마디를 둔다:
-  //   고개를 숙이거나 돌리면 목이 한 덩어리 막대처럼 따로 놀지 않고 관절에서 자연스럽게 꺾인다
+  // 목: 머리 조각에 붙인다 (고개를 돌리거나 숙이면 목도 머리와 같이 움직인다). 아래 끝은 가슴 조각 위로 들어가 있어 사이가 벌어지지 않는다
   const NK = C.neck || C.skin;
-  P.chest.loft([[0.43 - CHEST_Z, 0.062, 0.058, 0, -0.004], [0.49 - CHEST_Z, 0.056, 0.054, 0, 0.002], [0.53 - CHEST_Z, 0.052, 0.05, 0, 0.006]], NK, 14);
-  P.chest.ell(0, 0.006, 0.53 - CHEST_Z, 0.052, 0.05, 0.03, NK, 14, 8);
-  P.head.loft([[-0.01, 0.051, 0.049, 0, 0.006], [0.07, 0.05, 0.048, 0, 0.0]], NK, 14);
+  P.head.loft([[0.43 - 0.53, 0.058, 0.055, 0, -0.004], [0.49 - 0.53, 0.054, 0.052, 0, 0.002], [0.0, 0.051, 0.049, 0, 0.006], [0.07, 0.05, 0.048, 0, 0.0]], NK, 14);
   // 머리 (목 관절이 원점): 뒤통수, 얼굴, 턱, 코, 귀, 눈, 눈썹, 입
   const H = P.head, SK = C.skin;
   H.ell(0, 0, 0.135, 0.078, 0.092, 0.098, SK);
