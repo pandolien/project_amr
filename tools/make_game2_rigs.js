@@ -382,8 +382,12 @@ function gait(S, aL, aR, G, dir) {
 }
 function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 크기는 무기에 따라: [왼팔, 오른팔])
   const [aL, aR] = armSwing;
-  const idle = { len: 1.6, loop: true, keys: [
-    [0, {}], [0.8, plus(S, { spine: [-2, 0, 0], LArm: [3 * aL, 0, 0], RArm: [3 * aR, 0, 0], head: [2, 0, 0], rootT: [0, 0, -0.012] })], [1.6, {}]] };
+  // 서 있기 (3.2 초): 숨쉬기(가슴이 오르내림 두 번)와 체중을 왼발↔오른발로 천천히 옮기기. 발은 plantFeet 가 땅에 고정하고 무릎은 IK 로 따라간다
+  const breathe = (b, sideW) => plus(S, { rootT: [0.022 * sideW, 0, -0.012 * Math.abs(sideW) - 0.006 * b], root: [0, 2.2 * sideW, -1.5 * sideW],
+    spine: [-1.8 * b, -1.6 * sideW, 1.2 * sideW], head: [1.2 * b, 0.8 * sideW, -0.6 * sideW],
+    LArm: [1.5 * aL * b, 1.5 * b, 0], RArm: [1.5 * aR * b, -1.5 * b, 0], LFore: [2 * b, 0, 0], RFore: [2 * b, 0, 0] });
+  const idle = { len: 3.2, loop: true, interp: 'spline', keys: [
+    [0, breathe(0, -1)], [0.8, breathe(1, -0.4)], [1.6, breathe(0, 1)], [2.4, breathe(1, 0.4)], [3.2, breathe(0, -1)]] };
   // v: 게임 속도(m/s, Players.cpp 와 맞춤), len: 한 주기(초), beta: 한 발이 땅에 있는 비율, h: 골반 높이, straight: 다리를 얼마나 펴나
   const W = { v: 1.4, len: 0.95, beta: 0.6, width: 0.1, h: 0.935, bob: 0.012, straight: 0.985, lift: 0.07, kick: 0, heel: 16, toeOff: 28,
     pelvisYaw: 5, pelvisRoll: 4, sway: 0.025, arm: 13, elbow: 10, lean: 3, twist: 6, run: false,
@@ -511,6 +515,128 @@ function archerClips(S) {
 const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack'];
 const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n]));
 
+// ---------------------------------------------------------------- 발 고정 (기구학): 공격·서기·회피 동작을 깔끔하게
+//   손으로 짠 키 동작을 촘촘히(60 fps) 풀어서 발이 땅에 닿아 있는 구간을 찾고, 그 구간에서는 발을 처음 닿은 자리에 수평으로 고정한다.
+//   다리 각도(넓적다리·무릎·발목)는 그 발 위치에 맞춰 2 마디 IK 로 다시 계산하고, 다리가 닿지 않으면 골반을 낮춘다.
+//   발이 빨리 움직이거나(내딛기) 들려 있으면 손으로 짠 그대로 두되 땅에 파묻히지 않게 한다. 구간이 바뀔 때는 짧게 섞는다.
+const qToEuler = (q) => {   // qEuler 의 반대 (x 먼저, 그다음 y, z) → 도
+  const [x, y, z, w] = q;
+  const r00 = 1 - 2 * (y * y + z * z), r10 = 2 * (x * y + w * z), r20 = 2 * (x * z - w * y), r21 = 2 * (y * z + w * x), r22 = 1 - 2 * (x * x + y * y);
+  return [Math.atan2(r21, r22) / D2R, Math.asin(Math.max(-1, Math.min(1, -r20))) / D2R, Math.atan2(r10, r00) / D2R];
+};
+const SOLE = { foot: [[0, -0.075, -0.08], [0, 0.09, -0.08]], toe: [[0, 0.07, 0]] };
+function footInfo(W, s) {   // 발목 위치, 발 방위(땅에서 본 앞쪽 각도), 발바닥 가장 낮은 높이
+  const F = W[s + 'Foot'], T = W[s + 'Toe'];
+  let low = 1e9;
+  for (const q of SOLE.foot) low = Math.min(low, add(F.t, qRot(F.q, q))[2]);
+  for (const q of SOLE.toe) low = Math.min(low, add(T.t, qRot(T.q, q))[2]);
+  const fw = qRot(F.q, [0, 1, 0]);
+  return { a: F.t.slice(), yaw: Math.atan2(-fw[0], fw[1]), low };
+}
+function solveLeg(P, s, A, yaw, hasBow) {   // 다리 s 의 발목을 A 에, 발을 방위 yaw 로 수평하게 (P 를 고친다)
+  const L = localPoses(P, hasBow), W = worldPoses(L, J);
+  const qH = W.hips.q, hj = W[s + 'UpLeg'].t;
+  const v = qRot(qInv(qH), [A[0] - hj[0], A[1] - hj[1], A[2] - hj[2]]);
+  const [a, b, k] = legIK(v);
+  P[s + 'UpLeg'] = [a / D2R, b / D2R, 0];
+  P[s + 'Leg'] = [-k / D2R, 0, 0];
+  const qLeg = qMul(qH, qMul(qEuler(P[s + 'UpLeg']), qEuler(P[s + 'Leg'])));
+  P[s + 'Foot'] = qToEuler(qMul(qInv(qLeg), qAxis([0, 0, 1], yaw)));
+}
+function plantFeet(clip, stance, hasBow) {
+  const F = 60, n = Math.max(2, Math.round(clip.len * F)), dt = clip.len / n;
+  const poses = [], info = { L: [], R: [] };
+  for (let i = 0; i <= n; i++) {
+    const P = samplePose(clip, stance, i * dt);
+    const W = worldPoses(localPoses(P, hasBow), J);
+    poses.push(P);
+    const up = qRot(W.hips.q, [0, 0, 1])[2];
+    for (const s of ['L', 'R']) { const f = footInfo(W, s); f.upright = up > 0.8; info[s].push(f); }
+  }
+  for (const s of ['L', 'R']) {   // 닿음: 발바닥이 땅 가까이 있고 발이 천천히 움직인다 (몸이 서 있을 때만)
+    const I = info[s];
+    for (let i = 0; i <= n; i++) {
+      const j = Math.min(n, i + 1), h = Math.max(1, j - i), sp = Math.hypot(I[j].a[0] - I[i].a[0], I[j].a[1] - I[i].a[1]) / (h * dt);
+      I[i].contact = I[i].upright && I[i].low < 0.05 && sp < 0.6;
+    }
+    let anchor = null;
+    for (let i = 0; i <= n; i++) {
+      if (I[i].contact) {
+        if (!anchor) anchor = { a: [I[i].a[0], I[i].a[1], ANK], yaw: I[i].yaw };
+        I[i].tgt = anchor;
+      } else anchor = null;
+    }
+    if (clip.loop && I[0].contact && I[n].contact) { const a0 = I[0].tgt; for (let i = n; i >= 0 && I[i].contact; i--) I[i].tgt = a0; }   // 반복 동작: 끝과 처음 구간은 같은 자리
+    // 두 닿음 사이에서 발이 땅 가까이 끌려가면(손으로 짠 디딤) 발을 들었다 놓는 한 걸음으로 바꾼다
+    for (let i = 0; i <= n; i++) {
+      if (I[i].contact || i === 0 || !I[i - 1].contact) continue;
+      let j = i; while (j <= n && !I[j].contact) j++;
+      if (j > n) break;
+      let maxLow = -1e9; for (let k = i; k < j; k++) maxLow = Math.max(maxLow, I[k].upright ? I[k].low : 1);
+      if (maxLow < 0.12) {
+        const A0 = I[i - 1].tgt, A1 = I[j].tgt, d = Math.hypot(A1.a[0] - A0.a[0], A1.a[1] - A0.a[1]);
+        for (let k = i; k < j; k++) {
+          const u = (k - i + 1) / (j - i + 1), e = smooth(u);
+          const a = [lerp(A0.a[0], A1.a[0], e), lerp(A0.a[1], A1.a[1], e), ANK + Math.min(0.09, 0.03 + d * 0.4) * Math.sin(Math.PI * u)];
+          let dy = A1.yaw - A0.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
+          I[k].contact = true; I[k].tgt = { a, yaw: A0.yaw + dy * e }; I[k].step = true;
+        }
+      }
+      i = j;
+    }
+    // 닿음이 시작·끝나는 곳에서 0.08 초 섞기: w = 고정 쪽 무게
+    const B = Math.max(1, Math.round(0.08 / dt));
+    for (let i = 0; i <= n; i++) {
+      let w = 0, tgt = null;
+      for (let d = 0; d <= B; d++) {
+        for (const j of [i - d, i + d]) {
+          if (j < 0 || j > n || !I[j].contact) continue;
+          const ww = 1 - d / (B + 1);
+          if (ww > w) { w = ww; tgt = I[j].tgt; }
+        }
+      }
+      I[i].w = I[i].contact ? 1 : smooth(w);
+      I[i].useTgt = tgt;
+    }
+  }
+  const keys = [];
+  for (let i = 0; i <= n; i++) {
+    const P = JSON.parse(JSON.stringify(poses[i]));
+    // 골반 높이: 고정한 발에 다리가 닿도록 필요하면 낮춘다
+    for (let it = 0; it < 2; it++) {
+      const W = worldPoses(localPoses(P, hasBow), J);
+      let drop = 0;
+      for (const s of ['L', 'R']) {
+        const f = info[s][i];
+        if (!f.useTgt || f.w < 0.5) continue;
+        const A = f.useTgt.a, hj = W[s + 'UpLeg'].t, R = (LEG_T + LEG_S) * 0.995;
+        const hx = A[0] - hj[0], hy = A[1] - hj[1], hz2 = R * R - hx * hx - hy * hy;
+        const maxZ = A[2] + (hz2 > 0 ? Math.sqrt(hz2) : 0);
+        if (hj[2] - maxZ > drop) drop = hj[2] - maxZ;
+      }
+      if (drop <= 1e-4) break;
+      P.rootT = [P.rootT[0], P.rootT[1], P.rootT[2] - drop];
+    }
+    for (const s of ['L', 'R']) {
+      const f = info[s][i];
+      if (f.useTgt && f.w > 1e-3) {
+        const A = f.a.map((x, k) => lerp(x, f.useTgt.a[k], f.w));
+        let dy = f.useTgt.yaw - f.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
+        solveLeg(P, s, A, f.yaw + dy * f.w, hasBow);
+        if (f.w > 0.5 && !f.step) P[s + 'Toe'] = [0, 0, 0];
+      } else if (f.upright && f.low < 0) {   // 들린 발이 땅에 파묻히면 들어 올린다
+        const W = worldPoses(localPoses(P, hasBow), J), g = footInfo(W, s);
+        const qLeg = qMul(W.hips.q, qMul(qEuler(P[s + 'UpLeg']), qEuler(P[s + 'Leg'])));
+        const fq = qMul(qLeg, qEuler(P[s + 'Foot']));
+        solveLeg(P, s, [g.a[0], g.a[1], g.a[2] - g.low], g.yaw, hasBow);
+        P[s + 'Foot'] = qToEuler(qMul(qInv(qMul(W.hips.q, qMul(qEuler(P[s + 'UpLeg']), qEuler(P[s + 'Leg'])))), fq));
+      }
+    }
+    keys.push([i * dt, P]);
+  }
+  return { len: clip.len, loop: !!clip.loop, linear: true, keys };
+}
+
 // ---------------------------------------------------------------- 마디 자세 (부모 기준) 계산
 function localPoses(pose, hasBow) {
   const L = {};
@@ -628,6 +754,13 @@ function build(name, parts, stance, clips) {
   parts = splitTorso(parts);
   const ed = edits[name] || {};
   for (const cn of Object.keys(ed)) { clips[cn] = ed[cn]; console.log('  고친 동작 적용: ' + name + ' ' + cn); }
+  // 걷기·뛰기 말고는 키 사이를 곡선으로 잇고(뚝뚝 멈추지 않게), 발을 땅에 고정한다 (기구학)
+  for (const cn of clipNames(clips)) {
+    if (/^(Walk|Run)/.test(cn)) continue;
+    const c = clips[cn];
+    if (!c.interp && !c.linear && !ed[cn]) c.interp = 'spline';
+    clips[cn] = plantFeet(c, stance, !!parts.GreatBow);
+  }
   const out = {};
   for (const cn of clipNames(clips)) { const c = clips[cn]; out[cn] = { len: c.len, interp: interpMode(c), loop: !!c.loop, keys: c.keys.map(([t, k]) => [t, fullPose(stance, k)]) }; }
   animKeys.chars[name] = { bow: !!parts.GreatBow, stance: fullPose(stance, {}), clips: out };
