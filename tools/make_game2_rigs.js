@@ -57,7 +57,7 @@ const OFF = {
 };
 // 골반 메시에 그린 몸통·옷·등짐을 높이로 잘라 세 마디에 나눠 붙인다: 허리 아래 = 골반, 허리~명치 = 배, 그 위 = 가슴
 //   (긴 망토나 겉옷도 아랫단은 골반을, 가운데는 배를, 윗부분은 가슴을 따라가 몸통이 한 덩어리로 돌지 않는다)
-const BANDS = [['hips', -1e9, 0.06, 0], ['belly', 0.06, 0.2, BELLY_Z], ['chest', 0.2, 1e9, CHEST_Z]];
+const BANDS = [['hips', -1e9, 0.075, 0], ['belly', 0.045, 0.215, BELLY_Z], ['chest', 0.185, 1e9, CHEST_Z]];   // 이음매가 벌어지지 않게 1.5 cm 씩 겹친다
 function clipBand(V, lo, hi) {   // V: 꼭짓점 [{p,n,c}] 다각형을 lo <= z <= hi 로 자른다
   const cut = (poly, keep, at) => {
     const out = [];
@@ -110,12 +110,14 @@ function body(C) {   // C: 색. 마디 이름 -> Mesh
     P[s + 'Clav'].limb([0, 0, 0], [sx, 0, 0.03], 0.055, C.sleeve);
     P[s + 'Clav'].ball(sx, 0, 0.03, 0.072, C.sleeve);
     P[s + 'Fore'].limb([0, 0, 0], [0, 0, -0.23], 0.052, C.fore || C.sleeve);
+    P[s + 'Fore'].ball(0, 0, 0, 0.058, C.fore || C.sleeve);   // 팔꿈치: 굽혀도 위팔과 아래팔 사이가 벌어지지 않게
     P[s + 'Fore'].frustum(0, 0, 0.058, 0.062, -0.24, -0.15, C.glove, 8);   // 팔목 보호대
     P[s + 'Hand'].ball(0, 0, -0.05, 0.05, C.glove);
     // 다리
     P[s + 'UpLeg'].limb([0, 0, 0], [0, 0, -0.42], C.thighR || 0.078, C.legs);
     P[s + 'UpLeg'].ball(0, 0, 0, (C.thighR || 0.078) + 0.005, C.legs);
     P[s + 'Leg'].limb([0, 0, 0], [0, 0, -0.38], 0.066, C.legs2 || C.legs);
+    P[s + 'Leg'].ball(0, 0, 0, 0.074, C.legs2 || C.legs);   // 무릎: 굽혀도 넓적다리와 종아리 사이가 벌어지지 않게
     P[s + 'Foot'].box(-0.058, -0.075, -0.08, 0.058, 0.095, 0.2, C.boot);   // 장화 (발목 위까지)
     P[s + 'Toe'].box(-0.056, 0.0, 0.0, 0.056, 0.07, 0.075, C.boot);         // 장화 앞코 (발볼에서 꺾인다)
   }
