@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // game2 캐릭터 3종(암살자, 창병, 궁수)을 '마디 인형'으로 만들고 동작을 붙인다.
-//   몸을 17 마디로 나눈다 (골반과 가슴이 따로, 발가락 따로):
-//     hips(골반) chest(가슴) head LArm LFore LHand RArm RFore RHand LUpLeg LLeg LFoot RUpLeg RLeg RFoot LToe RToe  (+ 궁수는 GreatBow)
+//   몸을 19 마디로 나눈다 (골반과 가슴이 따로, 빗장뼈(어깨) 따로, 발가락 따로):
+//     hips chest head LClav LArm LFore LHand RClav RArm RFore RHand LUpLeg LLeg LFoot RUpLeg RLeg RFoot LToe RToe  (+ 궁수는 GreatBow)
 //   동작 9종: Idle Walk Run Attack Dodge DashAttack Roll RollAttack HeavyAttack
 // 출력 (Data/Object/game2/chars/):
 //   <이름>_rig.glb            마디가 부모-자식으로 이어진 모델 + glTF 동작 9개 (웹 three.js AnimationMixer 로 바로 재생)
@@ -39,14 +39,16 @@ const gQ = (q) => [q[0], q[2], -q[1], q[3]];
 // ---------------------------------------------------------------- 뼈대 (서 있는 자세에서 부모 기준 위치)
 // 골반(hips)과 가슴(chest)을 나눴다: 골반은 다리와 함께 돌고 기울고, 가슴은 그 위에서 따로 돈다 (걸을 때 어깨가 골반과 반대로).
 // 발은 발목(Foot)과 발가락(Toe)으로 나눴다: 발끝으로 차고 나갈 때 발가락은 땅에 붙은 채 꺾인다.
-const J = ['hips', 'chest', 'head', 'LArm', 'LFore', 'LHand', 'RArm', 'RFore', 'RHand', 'LUpLeg', 'LLeg', 'LFoot', 'RUpLeg', 'RLeg', 'RFoot', 'LToe', 'RToe'];
-const PARENT = { chest: 'hips', head: 'chest', LArm: 'chest', LFore: 'LArm', LHand: 'LFore', RArm: 'chest', RFore: 'RArm', RHand: 'RFore', LUpLeg: 'hips', LLeg: 'LUpLeg', LFoot: 'LLeg', RUpLeg: 'hips', RLeg: 'RUpLeg', RFoot: 'RLeg', LToe: 'LFoot', RToe: 'RFoot', GreatBow: 'chest' };
+const J = ['hips', 'chest', 'head', 'LClav', 'LArm', 'LFore', 'LHand', 'RClav', 'RArm', 'RFore', 'RHand', 'LUpLeg', 'LLeg', 'LFoot', 'RUpLeg', 'RLeg', 'RFoot', 'LToe', 'RToe'];
+const PARENT = { chest: 'hips', head: 'chest', LClav: 'chest', RClav: 'chest', LArm: 'LClav', LFore: 'LArm', LHand: 'LFore', RArm: 'RClav', RFore: 'RArm', RHand: 'RFore', LUpLeg: 'hips', LLeg: 'LUpLeg', LFoot: 'LLeg', RUpLeg: 'hips', RLeg: 'RUpLeg', RFoot: 'RLeg', LToe: 'LFoot', RToe: 'RFoot', GreatBow: 'chest' };
 const HIP_Z = 0.95, CHEST_Z = 0.12;   // 가슴 관절 = 골반 위 0.12 m (허리)
 const BALL = [0, 0.09, -0.08];        // 발볼 (발가락 관절, 발목 기준)
 const OFF = {
   hips: [0, 0, HIP_Z], chest: [0, 0, CHEST_Z], head: [0, 0, 0.53 - CHEST_Z],
-  LArm: [-0.22, 0, 0.45 - CHEST_Z], LFore: [0, 0, -0.27], LHand: [0, 0, -0.25],
-  RArm: [0.22, 0, 0.45 - CHEST_Z], RFore: [0, 0, -0.27], RHand: [0, 0, -0.25],
+  // 빗장뼈(어깨): 목 옆에서 어깨 관절까지. 팔을 들거나 앞으로 뻗으면 어깨도 같이 올라가고 앞으로 나온다
+  LClav: [-0.06, 0, 0.42 - CHEST_Z], RClav: [0.06, 0, 0.42 - CHEST_Z],
+  LArm: [-0.16, 0, 0.03], LFore: [0, 0, -0.27], LHand: [0, 0, -0.25],
+  RArm: [0.16, 0, 0.03], RFore: [0, 0, -0.27], RHand: [0, 0, -0.25],
   LUpLeg: [-0.1, 0, -0.03], LLeg: [0, 0, -0.42], LFoot: [0, 0, -0.42],
   RUpLeg: [0.1, 0, -0.03], RLeg: [0, 0, -0.42], RFoot: [0, 0, -0.42],
   LToe: BALL, RToe: BALL,
@@ -79,6 +81,10 @@ function body(C) {   // C: 색. 마디 이름 -> Mesh
   for (const s of ['L', 'R']) {
     P[s + 'Arm'].limb([0, 0, 0], [0, 0, -0.27], 0.06, C.sleeve);
     P[s + 'Arm'].ball(0, 0, 0, 0.068, C.sleeve);
+    // 어깨 (빗장뼈 마디): 목 옆에서 어깨 관절까지 덮는 어깨살. 팔과 같이 움직여 팔이 몸에서 떨어져 보이지 않게
+    const sx = s === 'L' ? -0.16 : 0.16;
+    P[s + 'Clav'].limb([0, 0, 0], [sx, 0, 0.03], 0.055, C.sleeve);
+    P[s + 'Clav'].ball(sx, 0, 0.03, 0.072, C.sleeve);
     P[s + 'Fore'].limb([0, 0, 0], [0, 0, -0.23], 0.052, C.fore || C.sleeve);
     P[s + 'Fore'].frustum(0, 0, 0.058, 0.062, -0.24, -0.15, C.glove, 8);   // 팔목 보호대
     P[s + 'Hand'].ball(0, 0, -0.05, 0.05, C.glove);
@@ -244,7 +250,7 @@ const BOW_IN_HAND = { t: [0, 0, -0.06], q: [0, Math.SQRT1_2, Math.SQRT1_2, 0] };
 // 키 = [시각(초), {관절: [x,y,z], root: [x,y,z], rootT: [x,y,z], spine: [...], bow: 0~1}]. 키에 없는 관절은 자세(stance) 값.
 const lerp = (a, b, u) => a + (b - a) * u;
 const ease = (u) => u * u * (3 - 2 * u);
-const CH = ['root', 'rootT', 'spine', ...J.slice(1).filter((j) => j !== 'chest'), 'bow'];   // 가슴은 spine 값으로 움직인다
+const CH = ['root', 'rootT', 'spine', ...J.slice(1).filter((j) => j !== 'chest' && !/Clav$/.test(j)), 'bow'];   // 가슴은 spine 값으로, 어깨는 팔 각도로 움직인다
 function fullPose(stance, key) {
   const p = {};
   for (const c of CH) p[c] = key[c] !== undefined ? key[c] : (stance[c] !== undefined ? stance[c] : (c === 'bow' ? 0 : [0, 0, 0]));
@@ -669,11 +675,22 @@ function localPoses(pose, hasBow) {
   const qSpine = qEuler(pose.spine), qRoot = qEuler(pose.root);
   L.hips = { t: add(OFF.hips, pose.rootT), q: qRoot };
   L.chest = { t: OFF.chest, q: qSpine };
-  for (const j of J.slice(2)) L[j] = { t: OFF[j], q: qEuler(pose[j]) };
+  for (const j of J.slice(2)) if (!/Clav$/.test(j)) L[j] = { t: OFF[j], q: qEuler(pose[j]) };
+  // 어깨 리듬: 팔을 들면 빗장뼈가 같이 올라가고, 팔을 앞으로 뻗거나 뒤로 젖히면 어깨도 앞뒤로 나온다 (실제 어깨처럼)
+  //   팔 값(키의 LArm/RArm)은 가슴 기준 팔 방향 그대로다: 빗장뼈가 돈 만큼 팔 관절은 덜 돈다
+  for (const s of ['L', 'R']) {
+    const qA = L[s + 'Arm'].q, d = qRot(qA, [0, 0, -1]), sg = s === 'R' ? 1 : -1;
+    const ang = Math.acos(Math.max(-1, Math.min(1, -d[2])));          // 팔이 내려온 자세에서 든 각도
+    const lift = Math.max(0, ang - 0.35) * 0.28;                       // 어깨 올라감 (팔을 어깨높이 넘게 들수록)
+    const fwd = Math.asin(Math.max(-1, Math.min(1, d[1]))) * 0.22;     // 어깨 앞으로(+)/뒤로(-)
+    const qC = qMul(qAxis([0, 0, 1], sg * fwd), qAxis([0, 1, 0], -sg * lift));
+    L[s + 'Clav'] = { t: OFF[s + 'Clav'], q: qC };
+    L[s + 'Arm'] = { t: OFF[s + 'Arm'], q: qMul(qInv(qC), qA) };
+  }
   if (hasBow) {
     // 손에 쥔 활의 자세를 가슴 기준으로 구해 등 자세와 섞는다
     const W = { chest: L.chest };
-    for (const j of ['LArm', 'LFore', 'LHand']) W[j] = tMul(W[PARENT[j]], L[j]);
+    for (const j of ['LClav', 'LArm', 'LFore', 'LHand']) W[j] = tMul(W[PARENT[j]], L[j]);
     const inHand = tMul(tInv(W.chest), tMul(W.LHand, BOW_IN_HAND));
     const u = Math.min(1, Math.max(0, pose.bow));
     L.GreatBow = { t: BOW_BACK.t.map((v, k) => lerp(v, inHand.t[k], u)), q: qSlerpN(BOW_BACK.q, inHand.q, u) };
