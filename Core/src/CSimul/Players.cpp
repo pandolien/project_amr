@@ -1183,7 +1183,9 @@ bool Players::puppetPose(const Puppet& pu, const PuppetClip& c, double t, bool l
 }
 
 void Players::posePuppet(Engine& e, Player* p, double dt) {
-    const double vx = dt > 1e-6 ? (p->x - p->lastX) / dt : 0, vy = dt > 1e-6 ? (p->y - p->lastY) / dt : 0;
+    // 속도: game2 는 서버가 쓰는 속도(mvx, mvy)를 그대로 쓴다. 틱마다 위치 차이로 재면 틱 길이가 들쭉날쭉해 걷기·서기가 번갈아 골라져 떨린다
+    const bool g2 = p->cls >= 0;
+    const double vx = g2 ? p->mvx : (dt > 1e-6 ? (p->x - p->lastX) / dt : 0), vy = g2 ? p->mvy : (dt > 1e-6 ? (p->y - p->lastY) / dt : 0);
     p->lastX = p->x; p->lastY = p->y;
     double speed = sqrt(vx * vx + vy * vy);
     const double vf = vx * sin(p->yaw) + vy * -cos(p->yaw);

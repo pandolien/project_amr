@@ -893,6 +893,7 @@ public:
             double dt = static_cast<double>(simClock_.restart()) / 1000.0;
             if (dt > 0.05) dt = 0.05;
             stepSimulation(dt);
+            if (localPlay_ && playTimer_) localTick();   // game2: 캐릭터를 옮긴 바로 그 틱에 카메라도 옮긴다 (따로 돌면 화면이 떨린다)
         });
         motorsOff_ = false;
         motors->setChecked(o.motorsOff);
@@ -1353,7 +1354,7 @@ public:
             viewer_->SetCamera(dhVector(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z + 1.4)), 7.0, me->yaw + 1.5707963, 0.35);
         playTimer_ = new QTimer(this);
         playTimer_->setInterval(16);
-        QObject::connect(playTimer_, &QTimer::timeout, this, [this]() { localTick(); });
+        QObject::connect(playTimer_, &QTimer::timeout, this, [this]() { if (!simTimer_ || !simTimer_->isActive()) localTick(); });   // 시뮬레이션이 돌면 그쪽 틱에서 한다
         playTimer_->start();
         qApp->installEventFilter(this);
         viewer_->setFocus();
