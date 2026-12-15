@@ -974,7 +974,10 @@ void PlayerWorld::Step(double dt) {
             double vx = fx * p.fwd + rx * p.side, vy = fy * p.fwd + ry * p.side;
             const double n = sqrt(vx * vx + vy * vy);
             double step = (p.run ? run_ : walk_) * dt;
-            if (p.cls >= 0) step *= p.fwd < 0 ? 0.7 : (p.fwd == 0 ? 0.85 : 1.0);   // game2: 뒤로 0.7 배, 옆으로 0.85 배
+            if (p.cls >= 0) {   // game2: 걷기는 사람 걸음 빠르기(1.4 m/s, 걷기 동작의 보폭과 맞춤). 뒤·옆은 느리게 (걷기 0.7 배, 뛰기 0.6 배)
+                if (!p.run) step = 1.4 * dt;
+                if (p.fwd <= 0) step *= p.run ? 0.6 : 0.7;
+            }
             vx = vx / n * step;
             vy = vy / n * step;
             moveBy(i, vx, vy);
