@@ -336,7 +336,8 @@ function gait(S, aL, aR, G, dir) {
     const yaw = sideways ? 0 : g.pelvisYaw * Math.cos(TAU * ph);      // 왼다리가 앞일 때 골반 오른쪽이 앞으로 (z-)
     const rollA = sideways ? 0 : -g.pelvisRoll * c1;                  // 체중 반대쪽(들린 다리) 골반이 처진다
     const sway = sideways ? 0 : -g.sway * c1;                         // 골반이 체중 다리 쪽으로
-    const root = [0, rollA, -yaw];
+    const turnIn = sideways ? (dir === 'R' ? -14 : 14) : 0;   // 옆걸음: 골반은 가는 쪽으로 조금 돌고 가슴은 앞을 본다
+    const root = [0, rollA, -yaw + turnIn];
     const qR = qEuler(root);
     // 골반 높이: 원하는 높이에서, 두 다리가 발에 닿을 수 있는 높이를 넘지 않게
     let h = g.h + g.bob * Math.cos(TAU * 2 * (ph - g.beta / 2)) * (g.run ? -1 : 1);
@@ -354,7 +355,7 @@ function gait(S, aL, aR, G, dir) {
       const [a, b, kn] = legIK(v);
       k[side + 'UpLeg'] = [a / D2R, b / D2R, 0];
       k[side + 'Leg'] = [-kn / D2R, 0, 0];
-      k[side + 'Foot'] = [(F.p - a + kn) / D2R, -b / D2R - rollA, 0];
+      k[side + 'Foot'] = [(F.p - a + kn) / D2R, -b / D2R - rollA, -root[2]];   // 발끝은 골반이 돌아도 가는 쪽을 본다
       k[side + 'Toe'] = [(F.toe || 0) / D2R, 0, 0];
     }
     const base = (j) => (S[j] || [0, 0, 0]);
@@ -367,11 +368,15 @@ function gait(S, aL, aR, G, dir) {
     k.LHand = [0, 0, 0];
     k.RHand = [S.levelR ? -(k.RArm[0] + k.RFore[0]) : 0, 0, 0];   // 창·석궁은 흔들려도 앞으로 수평
     const lean = dir === 'F' ? g.lean : dir === 'B' ? -g.lean * 0.3 : g.lean * 0.4;
-    const twist = sideways ? 0 : g.twist * Math.cos(TAU * ph);    // 어깨는 골반과 반대로
-    // 몸통: 골반 돌림·기울임을 되돌리고(root 에 같이 붙어 있어서), 어깨는 반대로 돌린다
-    k.spine = [-lean,   // 걷고 뛸 때는 싸움 자세의 숙임을 쓰지 않고 허리를 세운다 (엉덩이가 뒤로 빠지지 않게)
-       -rollA * 0.8 + (sideways ? (dir === 'R' ? 3 : -3) : 0), yaw - twist];
-    k.head = [lean * 0.6, 0, twist * 0.8];
+    // 어깨(가슴)는 골반과 반대로 돈다: 왼발이 앞이면 골반 왼쪽이 앞(root z-), 어깨는 오른쪽이 앞(가슴 z+)
+    const twist = sideways ? 0 : g.twist * Math.cos(TAU * (ph - 0.03));
+    // 가슴 각도는 골반 기준이라 골반 돌림·기울임을 먼저 되돌리고 그 위에 어깨 돌림·기울임을 얹는다
+    //   어깨는 골반이 처진 쪽과 반대로 기울고(골반 왼쪽이 처지면 왼어깨가 올라감), 숨 쉬듯 가슴이 걸음마다 살짝 들린다
+    const chestRoll = -rollA * 0.6, sideLean = sideways ? (dir === 'R' ? 3 : -3) : 0;
+    const chestUp = g.chestBob * Math.cos(TAU * 2 * (ph - g.beta / 2));
+    k.spine = [-lean + chestUp,   // 걷고 뛸 때는 싸움 자세의 숙임을 쓰지 않고 허리를 세운다 (엉덩이가 뒤로 빠지지 않게)
+      -rollA + chestRoll + sideLean, yaw + twist - turnIn];
+    k.head = [lean * 0.6 - chestUp, -chestRoll * 0.8, -twist * 0.85];   // 고개는 앞을 보게 되돌린다
     k.root = root;
     k.rootT = rootT;
     keys.push([ph * g.len, k]);
@@ -400,10 +405,10 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
     keys: [[0, pose(0, 0.5, 0)], [0.9, pose(1, 0.6, 0.3)], [2.0, pose(0, 0.3, 0.5)], [2.9, pose(1, 0.45, 0)], [4.0, pose(0, 0.5, 0)]] };
   // v: 게임 속도(m/s, Players.cpp 와 맞춤), len: 한 주기(초), beta: 한 발이 땅에 있는 비율, h: 골반 높이, straight: 다리를 얼마나 펴나
   const W = { v: 1.4, len: 0.85, beta: 0.58, width: 0.1, h: 0.95, bob: 0.012, straight: 0.997, lift: 0.07, kick: 0, heel: 16, toeOff: 28,
-    pelvisYaw: 5, pelvisRoll: 4, sway: 0.025, arm: 13, elbow: 10, lean: 2, twist: 6, run: false,
+    pelvisYaw: 10, pelvisRoll: 6, sway: 0.035, arm: 15, elbow: 10, lean: 2, twist: 9, chestBob: 1.2, run: false,
     B: { v: 0.98 }, L: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 }, R: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 } };
   const R = { v: 5.0, len: 0.66, beta: 0.3, width: 0.08, h: 0.9, bob: 0.02, straight: 0.985, lift: 0.1, kick: 0.22, heel: 8, toeOff: 35, flightUp: 0.03,
-    pelvisYaw: 8, pelvisRoll: 4, sway: 0.015, arm: 34, elbow: 80, lean: 8, twist: 9, run: true,
+    pelvisYaw: 14, pelvisRoll: 6, sway: 0.02, arm: 34, elbow: 80, lean: 8, twist: 16, chestBob: 2, run: true,
     B: { v: 3.0 }, L: { v: 1.8, len: 0.5, beta: 0.65, width: 0.27, lift: 0.1, kick: 0.05, h: 0.87 }, R: { v: 1.8, len: 0.5, beta: 0.65, width: 0.27, lift: 0.1, kick: 0.05, h: 0.87 } };   // 옆으로 뛰기는 발이 엇갈리지 않게 보폭을 줄였다 (조금 미끄러짐)
   // 8 방향: 앞·뒤·왼쪽·오른쪽 네 동작을 만들고, 대각선은 게임이 이웃한 둘을 섞는다 (위상을 맞춰 섞는다)
   const out = { Idle: idle };
@@ -552,6 +557,17 @@ function solveLeg(P, s, A, yaw, hasBow) {   // 다리 s 의 발목을 A 에, 발
   P[s + 'Leg'] = [-k / D2R, 0, 0];
   const qLeg = qMul(qH, qMul(qEuler(P[s + 'UpLeg']), qEuler(P[s + 'Leg'])));
   P[s + 'Foot'] = qToEuler(qMul(qInv(qLeg), qAxis([0, 0, 1], yaw)));
+}
+// 공격할 때 허리만 비틀지 않고 골반이 같이 돌게: 가슴 비틀림(자세 대비)의 45% 를 골반으로 옮긴다 (가슴의 월드 방향은 그대로, 발은 plantFeet 가 고정)
+function hipDrive(clip, stance) {
+  const s0 = (stance.spine || [0, 0, 0])[2], r0 = stance.root || [0, 0, 0];
+  for (const kf of clip.keys) {
+    const k = kf[1], sp = k.spine || stance.spine || [0, 0, 0], ro = k.root || r0;
+    const dz = (sp[2] - s0) * 0.45;
+    if (Math.abs(dz) < 0.5) continue;
+    k.root = [ro[0], ro[1], ro[2] + dz];
+    k.spine = [sp[0], sp[1], sp[2] - dz];
+  }
 }
 function plantFeet(clip, stance, hasBow) {
   const F = 60, n = Math.max(2, Math.round(clip.len * F)), dt = clip.len / n;
@@ -772,6 +788,7 @@ function build(name, parts, stance, clips) {
     if (/^(Walk|Run)/.test(cn)) continue;
     const c = clips[cn];
     if (!c.interp && !c.linear && !ed[cn]) c.interp = 'spline';
+    if (/^(Attack|HeavyAttack)/.test(cn) && !ed[cn]) hipDrive(c, stance);
     clips[cn] = plantFeet(c, stance, !!parts.GreatBow);
   }
   const out = {};
