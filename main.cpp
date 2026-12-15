@@ -1361,9 +1361,72 @@ public:
         QTimer::singleShot(300, this, [this]() { setMouseLook(true); });
         log_->Info(QString::fromUtf8("game2: 이 창에서 직접 합니다. WASD 이동, Shift 달리기, 마우스로 끌어 시점, F 평타, R 강공격, Space 구르기, Q 회피, 1·2·3 직업"));
     }
+    // 록온: 앞쪽(카메라가 보는 쪽)에 가까운 상대를 잡아 시점과 몸이 그쪽을 따라가게 한다. Tab / 가운데 클릭으로 잡고 풀고,
+    // 잡은 동안 Tab 을 다시 누르면 다음 상대로 바꾼다 (Shift+Tab 또는 가운데 클릭은 풀기). 쓰러지거나 40 m 넘게 멀어지면 풀린다
+    int pickLockTarget(int after) const {
+        const simul::sim::Player* me = game_->World().Find(kMe);
+        if (!me) return 0;
+        const double cy = viewer_->CameraYaw(), fx = -cos(cy), fy = -sin(cy);   // 화면 앞쪽
+        int best = 0, first = 0;
+        double bestScore = 1e18, firstScore = 1e18;
+        // 점수: 거리 + 앞쪽에서 벗어난 각도. after 가 있으면 그 다음(점수 순)으로
+        double afterScore = -1;
+        for (int i = 0; i < game_->World().Count(); i++) {
+            const simul::sim::Player& p = game_->World().At(i);
+            if (p.id == after) { const double dx = p.x - me->x, dy = p.y - me->y, d = sqrt(dx * dx + dy * dy); afterScore = d + 12.0 * (1.0 - (dx * fx + dy * fy) / (d > 1e-6 ? d : 1.0)); }
+        }
+        for (int i = 0; i < game_->World().Count(); i++) {
+            const simul::sim::Player& p = game_->World().At(i);
+            if (p.id == kMe || p.dead) continue;
+            const double dx = p.x - me->x, dy = p.y - me->y, d = sqrt(dx * dx + dy * dy);
+            if (d > 35.0 || d < 1e-6) continue;
+            const double score = d + 12.0 * (1.0 - (dx * fx + dy * fy) / d);
+            if (score < firstScore) { firstScore = score; first = p.id; }
+            if (after != 0 && p.id != after && score > afterScore && score < bestScore) { bestScore = score; best = p.id; }
+        }
+        if (after == 0) return first;
+        return best ? best : (first != after ? first : 0);
+    }
+    void toggleLock(bool next) {
+        if (lockId_ && !next) { lockId_ = 0; }
+        else {
+            const int t = pickLockTarget(lockId_);
+            lockId_ = t ? t : (next ? lockId_ : 0);
+            if (!t && !next) log_->Info(QString::fromUtf8("록온: 35 m 안에 잡을 상대가 없습니다"));
+        }
+        updateLockMark();
+        if (const simul::sim::Player* me = game_->World().Find(kMe)) updateHud(me);
+    }
+    void updateLockMark() {   // 잡은 상대 머리 위에 표시
+        if (!bubbles_) bubbles_ = new SpeechBubbles(viewer_, this);
+        simul::Array<simul::sim::Bubble> all;
+        const simul::sim::Player* t = lockId_ ? game_->World().Find(lockId_) : nullptr;
+        if (t && !t->model.empty()) {
+            simul::sim::Bubble b;
+            b.id = t->model;
+            char txt[64];
+            snprintf(txt, sizeof(txt), "\xE2\x97\x86 %d", static_cast<int>(t->hp + 0.5));   // ◆ 체력
+            b.text = txt;
+            b.until = 1e12;
+            all.push_back(b);
+        }
+        bubbles_->Update(all);
+    }
     void localTick() {
         simul::sim::Player* me = game_->World().Find(kMe);
         if (!me) return;
+        if (lockId_) {   // 록온: 상대가 사라지거나 쓰러지거나 멀어지면 푼다. 아니면 카메라 방위각을 상대 쪽으로 돌린다
+            const simul::sim::Player* t = game_->World().Find(lockId_);
+            const double dx = t ? t->x - me->x : 0, dy = t ? t->y - me->y : 0;
+            if (!t || t->dead || me->dead || dx * dx + dy * dy > 40.0 * 40.0) { lockId_ = 0; updateLockMark(); updateHud(me); }
+            else if (dx * dx + dy * dy > 0.25) {
+                const double want = atan2(-dy, -dx);   // 화면 앞쪽 (-cos, -sin) 이 상대를 향하는 방위각
+                double d = want - viewer_->CameraYaw();
+                while (d > 3.14159265358979) d -= 6.28318530717958;
+                while (d < -3.14159265358979) d += 6.28318530717958;
+                viewer_->SetCamera(viewer_->CameraTarget(), viewer_->CameraDistance(), viewer_->CameraYaw() + d * 0.2, viewer_->CameraPitch());
+            }
+        }
         // 보는 방향: 카메라 방위각(화면 위쪽 = (-cos, -sin))을 몸 방향(앞 = (sin, -cos))으로
         const double turn = (playKeys_.contains(Qt::Key_Left) ? 1.0 : 0.0) - (playKeys_.contains(Qt::Key_Right) ? 1.0 : 0.0);
         double camYaw = viewer_->CameraYaw() + turn * 0.03;
@@ -1381,7 +1444,8 @@ public:
         const dhVector want(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z - me->jumpH + 1.4));
         const float k = 0.35f;
         viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), viewer_->CameraDistance(), camYaw, viewer_->CameraPitch());
-        if (playTick_ % 6 == 0) updateHud(me);
+        if (playTick_ % 6 == 0) { updateHud(me); if (lockId_) updateLockMark(); }
+        else if (lockId_ && bubbles_) updateLockMark();
     }
     void updateHud(const simul::sim::Player* me) {
         static const char* kCls[3] = {"암살자", "창병", "궁수"};
@@ -1390,6 +1454,8 @@ public:
         const int zy = qBound(0, static_cast<int>(floor((me->y + 450.0) / 300.0)), 2);
         QString t = QString::fromUtf8("<b>%1</b> · HP %2 · %3 (%4, %5)").arg(QString::fromUtf8(me->cls >= 0 ? kCls[me->cls] : "-")).arg(static_cast<int>(me->hp + 0.5))
                         .arg(QString::fromUtf8(kZones[zy * 3 + zx])).arg(static_cast<int>(me->x)).arg(static_cast<int>(me->y));
+        if (const simul::sim::Player* lk = lockId_ ? game_->World().Find(lockId_) : nullptr)
+            t += QString::fromUtf8("  <span style='color:#ffd060'>◆ 록온: %1 (HP %2)</span>").arg(simulqt::ToQ(lk->name)).arg(static_cast<int>(lk->hp + 0.5));
         if (me->dead) t += QString::fromUtf8("  <span style='color:#ff8080'>쓰러짐 · %1초 뒤 다시</span>").arg(me->respawnLeft, 0, 'f', 1);
         const int ids[2] = {kDummyA, kDummyB};
         for (int k = 0; k < 2; k++)
@@ -1398,7 +1464,7 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · 우클릭/R 강공격 · Space 구르기 · Q 회피 · 1 암살자 2 창병 3 궁수<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · 우클릭/R 강공격 · Space 구르기 · Q 회피 · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
@@ -1436,7 +1502,7 @@ public:
             double pitch = viewer_->CameraPitch() + d.y() * sens;
             if (pitch < -0.25) pitch = -0.25;
             if (pitch > 1.35) pitch = 1.35;
-            viewer_->SetCamera(viewer_->CameraTarget(), viewer_->CameraDistance(), viewer_->CameraYaw() - d.x() * sens, pitch);
+            viewer_->SetCamera(viewer_->CameraTarget(), viewer_->CameraDistance(), viewer_->CameraYaw() - (lockId_ ? 0 : d.x() * sens), pitch);   // 록온 중에는 좌우는 상대를 따라간다
             QCursor::setPos(viewer_->mapToGlobal(c));
             return true;
         }
@@ -1444,6 +1510,7 @@ public:
             const Qt::MouseButton b = static_cast<QMouseEvent*>(ev)->button();
             if (b == Qt::LeftButton) cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActAttack);
             else if (b == Qt::RightButton) cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActHeavy);
+            else if (b == Qt::MiddleButton) toggleLock(false);
             return true;
         }
         if (t == QEvent::MouseButtonRelease || t == QEvent::MouseButtonDblClick || t == QEvent::ContextMenu) return true;
@@ -1458,6 +1525,14 @@ public:
         if (key == Qt::Key_Escape && mouseLook_) {   // Esc: 마우스를 풀어 메뉴를 쓸 수 있게
             if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }
             if (ev->type() == QEvent::KeyPress) setMouseLook(false);
+            return true;
+        }
+        if (key == Qt::Key_Tab || key == Qt::Key_Backtab) {   // 록온 (Shift+Tab 은 Qt 에서 Backtab)
+            if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }
+            if (ev->type() == QEvent::KeyPress && !k->isAutoRepeat()) {
+                if (key == Qt::Key_Backtab) { lockId_ = 0; updateLockMark(); }
+                else toggleLock(lockId_ != 0);
+            }
             return true;
         }
         const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
@@ -2431,7 +2506,8 @@ private:
     QTimer* playTimer_ = nullptr;
     QLabel* hud_ = nullptr;
     QAction* pickAction_ = nullptr;
-    bool mouseLook_ = false;          // game2: 마우스를 잡아 두고 움직인 만큼 시점을 돌린다   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
+    bool mouseLook_ = false;
+    int lockId_ = 0;                  // game2: 록온한 상대 (0 이면 없음)          // game2: 마우스를 잡아 두고 움직인 만큼 시점을 돌린다   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
     QMenu* viewMenu_ = nullptr;
     int playTick_ = 0;
     GameLink* link_ = nullptr;
