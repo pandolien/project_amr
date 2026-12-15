@@ -1218,6 +1218,19 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     p->animT += (!clip2 && vf < -0.2 && speed >= 0.4 ? -dt : dt);   // (뒤 걸음 동작이 없으면) 뒤로 걸을 때는 거꾸로 재생
     // game2 인형은 앞이 GLB -Z (엔진 +Y) 로 만들어져 있어 반 바퀴 돌린다
     dhQuat base = dhQuat::FromAxisAngle(static_cast<float>(p->yaw + (game2 ? 3.14159265358979 : 0.0)), dhVector(0, 0, 1));
+    // game2: 출발하면 몸이 앞으로 쏠리고 멈추면 뒤로 버틴다 (앞쪽 가속도에 비례, 발을 축으로 몸 전체를 기울인다)
+    if (game2 && dt > 1e-6) {
+        const double acc = acting || p->dead ? 0 : (vf - p->lastVf) / dt;
+        double want = acc * 0.022;   // 가속 1 m/s^2 당 약 1.3 도
+        if (want > 0.26) want = 0.26;
+        if (want < -0.2) want = -0.2;
+        p->leanAng += (want - p->leanAng) * (1.0 - exp(-dt / 0.12));
+        p->lastVf = vf;
+        if (fabs(p->leanAng) > 1e-4) {
+            const dhVector right(static_cast<float>(-cos(p->yaw)), static_cast<float>(-sin(p->yaw)), 0.0f);
+            base = dhQuat::FromAxisAngle(static_cast<float>(-p->leanAng), right) * base;
+        }
+    }
     double lift = 0;
     if (p->dead) { base = base * dhQuat::FromAxisAngle(1.5707963f, dhVector(1, 0, 0)); lift = 0.2; }   // 쓰러지면 눕는다
     haveHand_ = false;
