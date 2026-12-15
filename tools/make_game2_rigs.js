@@ -97,7 +97,8 @@ function body(C) {   // C: 색. 마디 이름 -> Mesh
   P.hips.frustum(0, 0, wR, midR, -0.08, 0.1, C.torso, 10, C.torsoSy || 0.68);       // 허리 (골반)
   P.hips.frustum(0, 0, midR - 0.004, cR, 0.08, 0.47, C.torso, 10, C.torsoSy || 0.68); // 가슴 (아래 splitTorso 가 가슴으로 옮긴다)
   P.hips.frustum(0, 0, (C.waistR || 0.17) + 0.012, (C.waistR || 0.17) + 0.012, -0.03, 0.04, C.belt, 10, (C.torsoSy || 0.68) + 0.05);
-  P.hips.frustum(0, 0, 0.1, 0.09, 0.44, 0.55, C.neck || C.skin, 8);   // 목
+  // 목: 머리 마디에 붙여 가슴 속(아래 10 cm)부터 머리 속(위 10 cm)까지 이어지게 한다 (머리가 돌거나 숙여도 목과 머리 사이가 벌어지지 않는다)
+  P.head.frustum(0, 0.01, 0.08, 0.075, -0.1, 0.1, C.neck || C.skin, 10);
   // 머리 (목 관절이 원점)
   P.head.ball(0, 0.035, 0.12, 0.1, C.skin);
   // 팔
