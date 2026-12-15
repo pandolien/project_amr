@@ -224,6 +224,26 @@ function body(C) {   // C: 색. 마디 이름 -> Mesh
 }
 const X = (m, s) => (s === 'L' ? -m : m);   // 왼쪽은 x 를 뒤집는다
 
+
+// ---------------------------------------------------------------- 새 몸 (처음부터 하나씩 붙여 가는 중): 사용자와 마디마다 어떤 조각을 붙일지 정해 가며 만든다
+//   지금 붙인 것: 발 (발목 마디 = 뒤꿈치~발볼, 발볼 마디 = 발가락 쪽 앞부분)
+function baseParts() {
+  const P = {}; J.forEach((j) => { P[j] = new Mesh(); });
+  const SHOE = 0x7a4a2a, TOEC = 0x9a6438, SOLE = 0x2a1c14;
+  for (const s of ['L', 'R']) {
+    const F = P[s + 'Foot'], T = P[s + 'Toe'];
+    // 발목 마디: 발목(원점, 바닥에서 8 cm)에서 뒤꿈치까지, 앞으로는 발볼(9 cm 앞)까지. 발등은 앞으로 갈수록 낮아진다
+    F.loftY([[-0.078, 0.026, 0.026, 0, -0.05], [-0.068, 0.038, 0.038, 0, -0.044], [-0.04, 0.043, 0.048, 0, -0.034], [0.0, 0.044, 0.05, 0, -0.03],
+      [0.04, 0.046, 0.042, 0, -0.04], [0.07, 0.048, 0.034, 0, -0.047], [0.092, 0.049, 0.03, 0, -0.05]], SHOE, 16);
+    F.loft([[-0.03, 0.04, 0.044, 0, -0.006], [0.035, 0.036, 0.04, 0, -0.008]], SHOE, 16);   // 발목을 감싸는 부분
+    F.loftY([[-0.08, 0.028, 0.009, 0, -0.071], [-0.07, 0.042, 0.009, 0, -0.071], [0.0, 0.046, 0.009, 0, -0.071], [0.092, 0.051, 0.009, 0, -0.071]], SOLE, 16);   // 밑창 (바닥 = -0.08)
+    // 발볼 마디: 발볼(원점, 바닥 높이)에서 발끝까지 9 cm. 발끝은 둥글게 좁아지고 살짝 들린다
+    T.loftY([[-0.004, 0.049, 0.03, 0, 0.03], [0.03, 0.047, 0.026, 0, 0.027], [0.06, 0.04, 0.021, 0, 0.024], [0.08, 0.026, 0.015, 0, 0.022], [0.088, 0.012, 0.009, 0, 0.022]], TOEC, 16);
+    T.loftY([[-0.004, 0.051, 0.009, 0, 0.009], [0.05, 0.046, 0.009, 0, 0.009], [0.078, 0.03, 0.009, 0, 0.011], [0.09, 0.014, 0.008, 0, 0.013]], SOLE, 16);
+  }
+  return P;
+}
+const BASE_STANCE = { spine: [0, 0, 0], head: [0, 0, 0], LArm: [4, 6, 0], RArm: [4, -6, 0], LFore: [10, 0, 0], RFore: [10, 0, 0] };
 // ---------------------------------------------------------------- 암살자
 function assassinParts() {
   const C = { eyes: false, torso: 0x3b3350, sleeve: 0x3b3350, fore: 0x2a2c35, belt: 0x3a2618, skin: 0xc99a78, neck: 0x8e1b1b, glove: 0x5a3a28, legs: 0x2a2c35, boot: 0x5a3a28, waistR: 0.16, chestR: 0.2, torsoSy: 0.65 };
@@ -723,7 +743,7 @@ function archerClips(S) {
   return c;
 }
 const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack'];
-const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n]));
+const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n])).filter((n) => clips[n]);
 
 // ---------------------------------------------------------------- 발 고정 (기구학): 공격·서기·회피 동작을 깔끔하게
 //   손으로 짠 키 동작을 촘촘히(60 fps) 풀어서 발이 땅에 닿아 있는 구간을 찾고, 그 구간에서는 발을 처음 닿은 자리에 수평으로 고정한다.
@@ -1007,6 +1027,7 @@ function build(name, parts, stance, clips) {
 build('assassin', assassinParts(), ASSASSIN_STANCE, assassinClips(ASSASSIN_STANCE));
 build('spearman', spearmanParts(), SPEARMAN_STANCE, spearmanClips(SPEARMAN_STANCE));
 build('archer', archerParts(), ARCHER_STANCE, archerClips(ARCHER_STANCE));
+build('base', baseParts(), BASE_STANCE, locomotion(BASE_STANCE, [1, 1]));
 const r4 = (v) => (Array.isArray(v) ? v.map(r4) : typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, r4(x)])) : v);
 fs.writeFileSync(path.join(outDir, 'anim_keys.json'), JSON.stringify(r4(animKeys)));
 console.log('만든 것: anim_keys.json (편집 페이지가 읽는 키 데이터)');
