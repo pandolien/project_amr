@@ -1046,6 +1046,18 @@ bool Players::parsePuppet(const String& text, Puppet* out) {
         pos = nl + 1;
         if (line.empty() || line[0] == '#') continue;
         if (strncmp(line.c_str(), "parts ", 6) == 0) { pu.parts = atoi(line.c_str() + 6); continue; }
+        if (strncmp(line.c_str(), "parents ", 8) == 0 || strncmp(line.c_str(), "rest ", 5) == 0) {   // 뼈대: 부모 번호, 서 있는 자세
+            const bool par = line[0] == 'p';
+            const char* q = line.c_str() + (par ? 8 : 5);
+            char* end = NULL;
+            for (;;) {
+                const double v = strtod(q, &end);
+                if (end == q) break;
+                if (par) pu.parent.push_back(static_cast<int>(v)); else pu.rest.push_back(v);
+                q = end;
+            }
+            continue;
+        }
         if (strncmp(line.c_str(), "clip ", 5) == 0) {
             char nm[32] = "";
             PuppetClip c;
@@ -1068,8 +1080,81 @@ bool Players::parsePuppet(const String& text, Puppet* out) {
         need--;
     }
     if (pu.parts <= 0 || pu.clips.empty() || need != 0) return false;
+    if (pu.parent.size() != static_cast<size_t>(pu.parts) || pu.rest.size() != static_cast<size_t>(pu.parts) * 7) { pu.parent.clear(); pu.rest.clear(); }
     *out = pu;
     return true;
+}
+
+namespace {
+// 자세 = 이동 t(3) + 회전 q(4: x y z w). p 에 놓으면 q*p + t
+void qmul(const double* a, const double* b, double* o) {
+    const double x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    const double y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    const double z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    const double w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    o[0] = x; o[1] = y; o[2] = z; o[3] = w;
+}
+void qrot(const double* q, const double* v, double* o) {
+    const double p[4] = {v[0], v[1], v[2], 0}, qi[4] = {-q[0], -q[1], -q[2], q[3]};
+    double t[4], r[4];
+    qmul(q, p, t); qmul(t, qi, r);
+    o[0] = r[0]; o[1] = r[1]; o[2] = r[2];
+}
+void tmul(const double* A, const double* B, double* O) {   // O = A * B
+    double r[3], q[4];
+    qrot(A + 3, B, r);
+    qmul(A + 3, B + 3, q);
+    for (int k = 0; k < 3; k++) O[k] = A[k] + r[k];
+    for (int k = 0; k < 4; k++) O[3 + k] = q[k];
+}
+void tinv(const double* A, double* O) {
+    const double qi[4] = {-A[3], -A[4], -A[5], A[6]};
+    double r[3];
+    qrot(qi, A, r);
+    for (int k = 0; k < 3; k++) O[k] = -r[k];
+    for (int k = 0; k < 4; k++) O[3 + k] = qi[k];
+}
+void tlerp(double* a, const double* b, double u) {   // 이동은 직선, 회전은 짧은 쪽으로 정규화 직선 보간
+    for (int k = 0; k < 3; k++) a[k] += (b[k] - a[k]) * u;
+    const double dot = a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6], sg = dot < 0 ? -1.0 : 1.0;
+    double n = 0;
+    for (int k = 3; k < 7; k++) { a[k] += (b[k] * sg - a[k]) * u; n += a[k] * a[k]; }
+    n = sqrt(n);
+    if (n > 1e-12) for (int k = 3; k < 7; k++) a[k] /= n;
+}
+}  // namespace
+
+// 두 자세를 섞는다. 뼈대 정보가 있으면 마디마다 부모 기준(관절 각도)으로 바꿔 섞은 뒤 다시 이어 붙인다:
+// 팔이 앞에서 뒤로 크게 돌아도 어깨에서 떨어지지 않는다 (마디마다 따로 섞으면 이동과 회전이 따로 놀아 팔이 빠져 보인다)
+void Players::blendPose(const Puppet& pu, double* a, const double* b, double mix) const {
+    const int n = pu.parts;
+    if (pu.parent.empty()) {
+        for (int k = 0; k < n; k++) tlerp(a + k * 7, b + k * 7, mix);
+        return;
+    }
+    Array<double> wa(static_cast<size_t>(n) * 7), wb(static_cast<size_t>(n) * 7), out(static_cast<size_t>(n) * 7);
+    for (int k = 0; k < n; k++) {   // 월드 = (동작 표 값) * (서 있는 월드)
+        tmul(a + k * 7, &pu.rest[static_cast<size_t>(k) * 7], &wa[static_cast<size_t>(k) * 7]);
+        tmul(b + k * 7, &pu.rest[static_cast<size_t>(k) * 7], &wb[static_cast<size_t>(k) * 7]);
+    }
+    for (int k = 0; k < n; k++) {
+        const int pa = pu.parent[static_cast<size_t>(k)];
+        double la[7], lb[7], inv[7];
+        if (pa < 0) { for (int c = 0; c < 7; c++) { la[c] = wa[static_cast<size_t>(k) * 7 + c]; lb[c] = wb[static_cast<size_t>(k) * 7 + c]; } }
+        else {
+            tinv(&wa[static_cast<size_t>(pa) * 7], inv); tmul(inv, &wa[static_cast<size_t>(k) * 7], la);
+            tinv(&wb[static_cast<size_t>(pa) * 7], inv); tmul(inv, &wb[static_cast<size_t>(k) * 7], lb);
+        }
+        tlerp(la, lb, mix);
+        double* w = &out[static_cast<size_t>(k) * 7];
+        if (pa < 0) for (int c = 0; c < 7; c++) w[c] = la[c];
+        else tmul(&out[static_cast<size_t>(pa) * 7], la, w);   // 부모는 앞 번호라 이미 섞여 있다
+    }
+    for (int k = 0; k < n; k++) {   // 다시 (월드) * (서 있는 월드)^-1
+        double inv[7];
+        tinv(&pu.rest[static_cast<size_t>(k) * 7], inv);
+        tmul(&out[static_cast<size_t>(k) * 7], inv, a + k * 7);
+    }
 }
 
 bool Players::puppetPose(const Puppet& pu, const PuppetClip& c, double t, bool loop, int part, double* o) const {
@@ -1143,34 +1228,29 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     const double fadeK = fading ? 1.0 - exp(-dt / (acting ? 0.035 : 0.07)) : 1.0;
     if (game2 && p->poseBlend > 0) p->poseBlend -= dt;
     const int handPart = game2 ? 8 : 7;   // 오른손 마디 번호 (game2 인형은 가슴 마디가 하나 더 있다)
+    // 모든 마디의 자세를 먼저 구하고(방향 섞기, 동작 바뀔 때 섞기), 그다음 화면에 놓는다
+    Array<double> pose(static_cast<size_t>(pu.parts) * 7);
+    for (int k = 0; k < pu.parts; k++) {
+        if (acting) puppetPose(pu, *clip, p->actT, false, k, &pose[static_cast<size_t>(k) * 7]);
+        else puppetPose(pu, *clip, p->animT, true, k, &pose[static_cast<size_t>(k) * 7]);
+    }
+    if (clip2 && mix > 1e-3) {   // 두 방향 동작을 섞는다
+        Array<double> pose2(static_cast<size_t>(pu.parts) * 7);
+        for (int k = 0; k < pu.parts; k++) puppetPose(pu, *clip2, p->animT * clip2->length / clip->length, true, k, &pose2[static_cast<size_t>(k) * 7]);
+        blendPose(pu, &pose[0], &pose2[0], mix);
+    }
+    if (game2) {
+        if (fading) {   // 지난 자세에서 새 자세 쪽으로 (관절 기준으로) 다가간다
+            Array<double> next = pose;
+            for (size_t c = 0; c < pose.size(); c++) pose[c] = p->poseOut[c];
+            blendPose(pu, &pose[0], &next[0], fadeK);
+        }
+        for (size_t c = 0; c < pose.size(); c++) p->poseOut[c] = pose[c];
+    }
     for (int k = 0; k < pu.parts && k <= static_cast<int>(p->partModels.size()); k++) {
         const Handle h = e.Find(k == 0 ? p->model : p->partModels[static_cast<size_t>(k - 1)]);
         if (h.slot < 0) continue;
-        double o[7];
-        if (acting) puppetPose(pu, *clip, p->actT, false, k, o);
-        else puppetPose(pu, *clip, p->animT, true, k, o);
-        if (clip2 && mix > 1e-3) {   // 두 방향 동작을 섞는다 (이동은 직선 보간, 회전은 정규화한 직선 보간)
-            double o2[7];
-            puppetPose(pu, *clip2, p->animT * clip2->length / clip->length, true, k, o2);
-            for (int c = 0; c < 3; c++) o[c] += (o2[c] - o[c]) * mix;
-            const double dot = o[3] * o2[3] + o[4] * o2[4] + o[5] * o2[5] + o[6] * o2[6], sg = dot < 0 ? -1.0 : 1.0;
-            double n = 0;
-            for (int c = 3; c < 7; c++) { o[c] += (o2[c] * sg - o[c]) * mix; n += o[c] * o[c]; }
-            n = sqrt(n);
-            for (int c = 3; c < 7; c++) o[c] /= n;
-        }
-        if (game2) {
-            double* last = &p->poseOut[static_cast<size_t>(k) * 7];
-            if (fading) {
-                for (int c = 0; c < 3; c++) o[c] = last[c] + (o[c] - last[c]) * fadeK;
-                const double dot = o[3] * last[3] + o[4] * last[4] + o[5] * last[5] + o[6] * last[6], sg = dot < 0 ? -1.0 : 1.0;
-                double n = 0;
-                for (int c = 3; c < 7; c++) { o[c] = last[c] * sg + (o[c] - last[c] * sg) * fadeK; n += o[c] * o[c]; }
-                n = sqrt(n);
-                if (n > 1e-9) for (int c = 3; c < 7; c++) o[c] /= n;
-            }
-            for (int c = 0; c < 7; c++) last[c] = o[c];
-        }
+        const double* o = &pose[static_cast<size_t>(k) * 7];
         // GLB 좌표(위 +Y, 앞 +Z) -> 엔진 좌표(위 +Z, 앞 -Y): (x, y, z) -> (x, -z, y)
         const dhVector t = base.Rotate(dhVector(static_cast<float>(o[0]), static_cast<float>(-o[2]), static_cast<float>(o[1])));
         const dhQuat q = base * dhQuat(static_cast<float>(o[3]), static_cast<float>(-o[5]), static_cast<float>(o[4]), static_cast<float>(o[6]));

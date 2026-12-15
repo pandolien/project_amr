@@ -319,6 +319,8 @@ struct PuppetClip {
 struct Puppet {
     int parts;
     Array<PuppetClip> clips;
+    Array<int> parent;      // 마디마다 부모 마디 번호 (-1 = 뿌리). 비었으면 뼈대 정보 없음 (마디마다 따로 섞는다)
+    Array<double> rest;     // 마디마다 서 있는 자세의 월드 이동 3 + 회전 4 (GLB 좌표)
     Puppet() : parts(0) {}
 };
 
@@ -353,6 +355,7 @@ private:
     void attachFighter(Player* p);
     void poseFighter(Engine& e, Player* p);
     void posePuppet(Engine& e, Player* p, double dt);
+    void blendPose(const Puppet& pu, double* a, const double* b, double mix) const;   // 자세 a 를 b 쪽으로 mix 만큼 (관절 기준으로) 섞는다
     bool puppetPose(const Puppet& pu, const PuppetClip& c, double t, bool loop, int part, double* o) const;   // 시각 t 의 마디 자세 (프레임 사이는 이어 붙인다)
     bool addBody(Player* p);                                       // 마디 인형(직업이 있으면 그 직업의 인형)이나 주민 모델을 올린다
     void removeBody(Player* p);

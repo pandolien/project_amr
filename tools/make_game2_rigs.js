@@ -711,6 +711,9 @@ function buildCharacter(name, parts, stance, clips) {
   const animations = [], table = ['# ' + name + '_anim.txt: tools/make_game2_rigs.js 가 만든다. 마디 ' + names.length + ' 개 (' + names.join(' ') + '). GLB 좌표(위 +Y, 앞 -Z), 서 있는 자세 기준 이동+회전',
     'parts ' + names.length];
   const restW = worldPoses(rest, names);
+  // 엔진이 동작을 섞을 때 마디마다 따로 섞지 않고 부모 기준(관절 각도)으로 섞을 수 있게 뼈대 정보를 같이 적는다
+  table.push('parents ' + names.map((j) => (PARENT[j] ? names.indexOf(PARENT[j]) : -1)).join(' '));
+  table.push('rest ' + names.map((j) => [...gV(restW[j].t), ...gQ(qNorm(restW[j].q))].map((v) => v.toFixed(5)).join(' ')).join(' '));
   for (const cn of clipNames(clips)) {
     const clip = clips[cn], nf = Math.max(2, Math.round(clip.len * FPS));
     const times = [], rot = {}, tra = {};
