@@ -39,7 +39,7 @@ node tools/make_game2_characters.js     # Data/Object/game2/chars/ 아래에 다
 
 ## 캐릭터 동작 (마디 인형)
 
-`node tools/make_game2_rigs.js` 로 세 캐릭터를 19 마디(골반·가슴, 빗장뼈(어깨), 발가락 포함, 궁수는 특대궁까지 20 마디)로 나누고 동작 9종을 붙인다.
+`node tools/make_game2_rigs.js` 로 세 캐릭터를 20 마디(골반·배·가슴, 빗장뼈(어깨), 발가락 포함, 궁수는 특대궁까지 21 마디)로 나누고 동작 9종을 붙인다.
 
 | 동작 | 이름 | 비고 |
 |---|---|---|

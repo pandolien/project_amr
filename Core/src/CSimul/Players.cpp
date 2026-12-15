@@ -1242,7 +1242,7 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     const bool fading = game2 && p->poseBlend > 0;
     const double fadeK = fading ? 1.0 - exp(-dt / (acting ? 0.035 : 0.07)) : 1.0;
     if (game2 && p->poseBlend > 0) p->poseBlend -= dt;
-    const int handPart = game2 ? 10 : 7;   // 오른손 마디 번호 (game2 인형은 가슴·빗장뼈 마디가 더 있다)
+    const int handPart = game2 ? 11 : 7;   // 오른손 마디 번호 (game2 인형은 배·가슴·빗장뼈 마디가 더 있다)
     // 모든 마디의 자세를 먼저 구하고(방향 섞기, 동작 바뀔 때 섞기), 그다음 화면에 놓는다
     Array<double> pose(static_cast<size_t>(pu.parts) * 7);
     for (int k = 0; k < pu.parts; k++) {
