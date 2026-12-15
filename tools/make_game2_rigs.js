@@ -416,6 +416,11 @@ function legIK(v) {   // 골반 기준 엉덩이→발목 벡터 v → [넓적�
 }
 const rotX = (p, v) => { const c = Math.cos(p), s = Math.sin(p); return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c]; };
 const smooth = (u) => u * u * (3 - 2 * u);
+const interpCurve = (pts, x) => {   // [[x, y], ...] 점 사이를 부드럽게 (코사인) 잇는다
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 0; i + 1 < pts.length; i++) if (x <= pts[i + 1][0]) { const u = (x - pts[i][0]) / (pts[i + 1][0] - pts[i][0]); return lerp(pts[i][1], pts[i + 1][1], smooth(u)); }
+  return pts[pts.length - 1][1];
+};
 function footAt(f, g, m, side) {   // 위상 f(0=뒤꿈치 딛기)에서 발목 위치(땅 기준, 진행 방향 m)와 발 기울기(라디안, + 발끝 들림)
   const D = g.D, roll = g.roll;   // roll: 뒤꿈치·발끝 구르기를 쓸지 (앞뒤 걸음만)
   const c = side === 'L' ? -g.width : g.width;
@@ -431,7 +436,7 @@ function footAt(f, g, m, side) {   // 위상 f(0=뒤꿈치 딛기)에서 발목 
   if (f < g.beta) {
     const s = f / g.beta, u = D / 2 - D * s;
     if (roll && s < 0.18) { const w = 1 - s / 0.18; return P(u, hs * w * w, HEEL); }        // 뒤꿈치로 닿아 발바닥을 내림
-    if (roll && s > 0.62) { const w = (s - 0.62) / 0.38; return { ...P(u, -to * w * w, TOE), toe: to * w * w }; }   // 뒤꿈치 들고 발볼로 (발가락은 땅에 수평)
+    if (roll && s > (g.heelOff || 0.62)) { const h0 = g.heelOff || 0.62, w = Math.pow((s - h0) / (1 - h0), g.heelPow || 2); return { ...P(u, -to * w, TOE), toe: to * w }; }   // 뒤꿈치 들고 발볼로 (발가락은 땅에 수평)
     return P(u, 0, HEEL);
   }
   const s = (f - g.beta) / (1 - g.beta), e = smooth(s);
@@ -450,10 +455,37 @@ function gait(S, aL, aR, G, dir) {
   const m = dir === 'L' ? [-1, 0] : dir === 'R' ? [1, 0] : [0, 1];
   g.D = g.v * g.beta * g.len;
   g.roll = !sideways;
-  for (let i = 0; i <= N; i++) {
+  const hRaw = [], hEnv = [], preSwingEnd = {};
+  const hAt = (ph) => { const x = (((ph % 1) + 1) % 1) * N, i0 = Math.floor(x); return lerp(hEnv[i0], hEnv[Math.min(N, i0 + 1)], x - i0); };
+  const hipAt = (ph, side) => {   // 위상 ph 에서 엉덩이 관절 위치 (아래 반복문과 같은 계산)
+    const c1 = Math.cos(TAU * (ph - g.beta / 2)), yaw = g.pelvisYaw * Math.cos(TAU * ph), rollA = -g.pelvisRoll * c1, sway = -g.sway * c1;
+    const qR = qEuler([-(g.bodyLean || 0), rollA, -yaw]);
+    return add([sway, 0, hAt(ph)], qRot(qR, OFF[side + 'UpLeg']));
+  };
+  const preSwing = (ph, side, st, F) => {   // 발끝 밀기: 무릎 각도 곡선 + 발볼 고정으로 발목 자리를 푼다 (두 원의 교점)
+    const kd = interpCurve(g.preKnee, st) * D2R, Lk = Math.sqrt(LEG_T * LEG_T + LEG_S * LEG_S + 2 * LEG_T * LEG_S * Math.cos(kd));
+    const hip = hipAt(ph, side), fb = g.footBack || 0, u = g.D / 2 - g.D * st;
+    let ty = m[1] * (u - fb) + TOE[1], tz = ANK + TOE[2];
+    const dx = F.a[0] - hip[0];
+    if (Lk * Lk <= dx * dx) return F;
+    const R1 = Math.sqrt(Lk * Lk - dx * dx), R2 = Math.hypot(TOE[1], TOE[2]);
+    let ey = ty - hip[1], ez = tz - hip[2], d = Math.hypot(ey, ez);
+    if (d > (R1 + R2) * 0.995) {   // 발끝을 뗄 무렵 다리가 모자라면 발끝이 땅에서 살짝 끌려 올라오며 떨어진다 (체중이 이미 앞발에 있어 보이지 않는다)
+      const dd = (R1 + R2) * 0.995; ty = hip[1] + ey * dd / d; tz = hip[2] + ez * dd / d; ey = ty - hip[1]; ez = tz - hip[2]; d = dd;
+    }
+    if (d < Math.abs(R1 - R2)) return F;
+    const a = (R1 * R1 - R2 * R2 + d * d) / (2 * d), hh = Math.sqrt(Math.max(0, R1 * R1 - a * a));
+    const py = hip[1] + a * ey / d, pz = hip[2] + a * ez / d;
+    const c1 = [py + hh * ez / d, pz - hh * ey / d], c2 = [py - hh * ez / d, pz + hh * ey / d];
+    const A = c1[1] > c2[1] ? c1 : c2;   // 위쪽 교점 (뒤꿈치가 들린 쪽)
+    const p = Math.atan2(tz - A[1], ty - A[0]) - Math.atan2(TOE[2], TOE[1]);
+    if (p > 0) return F;   // 뒤꿈치가 땅 밑으로 갈 자리면 그대로
+    return { a: [F.a[0], A[0], A[1]], p, toe: -p };
+  };
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i <= N; i++) {
     const ph = i / N, k = {};
     const fL = ph % 1, fR = (ph + 0.5) % 1;
-    const FL = footAt(fL, g, m, 'L'), FR = footAt(fR, g, m, 'R');
+    let FL = footAt(fL, g, m, 'L'), FR = footAt(fR, g, m, 'R');
     // 골반: 왼발 체중(위상 β/2)일 때 c2 = 1
     const c1 = Math.cos(TAU * (ph - g.beta / 2));                    // +1: 왼다리에 체중
     const yaw = sideways ? 0 : g.pelvisYaw * Math.cos(TAU * ph);      // 왼다리가 앞일 때 골반 오른쪽이 앞으로 (z-)
@@ -466,13 +498,49 @@ function gait(S, aL, aR, G, dir) {
     // 골반 높이: 원하는 높이에서, 두 다리가 발에 닿을 수 있는 높이를 넘지 않게
     let h = g.h + g.bob * Math.cos(TAU * 2 * (ph - g.beta / 2)) * (g.run ? -1 : 1);
     if (g.run) h += g.flightUp * Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, ((ph % 0.5) - g.beta) / (0.5 - g.beta)))));
-    for (const [side, F] of [['L', FL], ['R', FR]]) {
+    // 걷기: 골반 높이는 디딘 다리의 무릎 굽힘으로 정한다 (사람 걸음의 무릎 곡선):
+    //   뒤꿈치가 닿으면 무릎이 충격을 받으며 15도쯤 굽었다가(몸이 내려감), 다리 위로 넘어가며 거의 펴지고(몸이 가장 높음), 뒤꿈치를 들 때 다시 굽는다.
+    //   그래서 몸은 걸음마다 부드럽게 오르내리고, 디딘 다리가 처음부터 끝까지 막대처럼 펴져 있지 않다.
+    const hs = [];
+    for (const [side, F, f] of [['L', FL, fL], ['R', FR, fR]]) {
       const hj = qRot(qR, OFF[side + 'UpLeg']);
       const dx = F.a[0] - (sway + hj[0]), dy = F.a[1] - hj[1];
       const reach = (LEG_T + LEG_S) * g.straight;
       if (dx * dx + dy * dy < reach * reach) h = Math.min(h, F.a[2] + Math.sqrt(reach * reach - dx * dx - dy * dy) - hj[2]);
+      const st = f / g.beta;
+      if (g.kneeCurve && !sideways && st < 0.62) {
+        const kd = interpCurve(g.kneeCurve, st) * D2R, Lk = Math.sqrt(LEG_T * LEG_T + LEG_S * LEG_S + 2 * LEG_T * LEG_S * Math.cos(kd));
+        if (dx * dx + dy * dy < Lk * Lk) hs.push(F.a[2] + Math.sqrt(Lk * Lk - dx * dx - dy * dy) - hj[2]);
+      }
     }
+    if (hs.length) h = Math.min(h, Math.min(...hs));
+    if (pass === 0) {
+      hRaw[i] = h;
+      if (i === N) {   // 골반 높이표를 다 구했으면: 너무 빨리 오르내리지 않게 고르고, 발끝 밀기 자세를 미리 구해 둔다
+        // 골반 높이는 너무 빨리 오르내리지 않게 한다: 낮아야 하는 곳(발이 닿아야 하는 곳)보다 앞뒤로 미리 천천히 내려간다 (낮추기만 하므로 발은 늘 닿는다)
+        for (let a = 0; a <= N; a++) { let hh = Infinity; for (let j = 0; j < N; j++) { let dp = Math.abs(a - j) / N; dp = Math.min(dp, 1 - dp); hh = Math.min(hh, hRaw[j] + (g.hRate || 1e9) * dp * g.len); } hEnv[a] = hh; }
+        if (g.preKnee && !sideways) for (const side of ['L', 'R']) {
+          const phE = side === 'L' ? g.beta : g.beta - 0.5, Fd = footAt(g.beta - 1e-6, g, m, side), Fo = preSwing(phE, side, 1 - 1e-6, Fd);
+          preSwingEnd[side] = { da: [0, 1, 2].map((q) => Fo.a[q] - Fd.a[q]), dp: Fo.p - Fd.p, dt: (Fo.toe || 0) - (Fd.toe || 0) };
+        }
+      }
+      continue;
+    }
+    // 골반 높이는 너무 빨리 오르내리지 않게 한다: 낮아야 하는 곳(발이 닿아야 하는 곳)보다 앞뒤로 미리 천천히 내려간다.
+    //   그래서 디딘 다리가 펴졌다 굽었다 튀지 않고, 뒷다리 무릎도 발끝을 뗄 때까지 고르게 굽는다 (낮추기만 하므로 발은 늘 닿는다)
+    if (g.hRate) h = hEnv[i];
     const rootT = [sway, 0, h - HIP_Z];
+    // 뒤꿈치를 든 뒤(발끝 밀기): 무릎을 사람 걸음처럼 점점 굽히고(발끝을 뗄 때 40도쯤), 발볼은 땅에 붙인 채 발목 위치와 발 기울기를 거기에 맞춘다.
+    //   땅을 떠난 직후에는 그 자세에서 원래 휘두르는 길로 부드럽게 넘어간다
+    if (g.preKnee && !sideways) {
+      const fix = (side, f, F) => {
+        if (f < g.beta) { const st = f / g.beta; if (st > (g.heelOff || 0.62)) return preSwing(ph, side, st, F); return F; }
+        const s2 = (f - g.beta) / (1 - g.beta);
+        if (s2 < 0.35) { const pe = preSwingEnd[side], w = 1 - smooth(s2 / 0.35); return { a: add(F.a, pe.da.map((x) => x * w)), p: F.p + pe.dp * w, toe: (F.toe || 0) + pe.dt * w }; }
+        return F;
+      };
+      FL = fix('L', fL, FL); FR = fix('R', fR, FR);
+    }
     for (const [side, F] of [['L', FL], ['R', FR]]) {
       const hjW = add(add([0, 0, HIP_Z], rootT), qRot(qR, OFF[side + 'UpLeg']));
       const v = qRot(qInv(qR), [F.a[0] - hjW[0], F.a[1] - hjW[1], F.a[2] - hjW[2]]);
@@ -528,8 +596,11 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
     feet: { L: { a: [-0.13 * wide, 0.02, ANK], yaw: 8 * D2R }, R: { a: [0.13 * wide, -0.02, ANK], yaw: -8 * D2R } },
     keys: [[0, pose(0, 0.5, 0)], [0.9, pose(1, 0.6, 0.3)], [2.0, pose(0, 0.3, 0.5)], [2.9, pose(1, 0.45, 0)], [4.0, pose(0, 0.5, 0)]] };
   // v: 게임 속도(m/s, Players.cpp 와 맞춤), len: 한 주기(초), beta: 한 발이 땅에 있는 비율, h: 골반 높이, straight: 다리를 얼마나 펴나
-  const W = { v: 1.4, len: 0.85, beta: 0.58, width: 0.1, h: 0.95, bob: 0.012, straight: 0.997, lift: 0.07, kick: 0, heel: 16, toeOff: 28,
-    pelvisYaw: 10, pelvisRoll: 6, sway: 0.035, arm: 15, elbow: 10, lean: 1, bodyLean: 2, footBack: 0.02, twist: 9, chestBob: 1.2, run: false,
+    //   걷기 한 주기 1.05 초(분당 약 114 걸음), 한 걸음 0.74 m: 보통 사람이 1.4 m/s 로 걸을 때와 같다 (전에는 0.85 초로 종종걸음이었다)
+  //   골반·가슴 돌림과 좌우 흔들림은 실제 걸음 크기로 줄였다 (너무 크면 모델 워킹처럼 엉덩이를 흔든다)
+  const W = { v: 1.4, len: 0.95, beta: 0.58, width: 0.1, h: 1.0, bob: 0, straight: 0.997, lift: 0.07, kick: 0.03, heel: 18, toeOff: 55, heelOff: 0.55, heelPow: 1.4,
+    kneeCurve: [[0, 5], [0.24, 19], [0.42, 8], [0.55, 4], [0.62, 5]], hRate: 0.35, preKnee: [[0.55, 5], [0.8, 12], [1, 38]],
+    pelvisYaw: 6, pelvisRoll: 5, sway: 0.024, arm: 20, elbow: 14, lean: 1, bodyLean: 2, footBack: 0.05, twist: 7, chestBob: 1, run: false,
     B: { v: 0.98, bodyLean: -1, footBack: -0.02 }, L: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 }, R: { v: 1.0, len: 0.7, beta: 0.7, width: 0.26, lift: 0.06, h: 0.92 } };
   const R = { v: 5.0, len: 0.66, beta: 0.3, width: 0.08, h: 0.9, bob: 0.02, straight: 0.985, lift: 0.1, kick: 0.22, heel: 8, toeOff: 35, flightUp: 0.03,
     pelvisYaw: 14, pelvisRoll: 6, sway: 0.02, arm: 34, elbow: 80, lean: 4, bodyLean: 11, footBack: 0.13, twist: 16, chestBob: 2, run: true,
