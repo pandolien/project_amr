@@ -387,13 +387,16 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
   //   골반은 체중 다리 쪽으로 밀리고 그쪽이 올라가며, 어깨는 반대로 기운다. 무릎은 다리 IK 가 골반 높이에 맞춰 살짝 굽힌다.
   //   그 위에 숨쉬기(가슴이 오르내림), 체중을 조금씩 옮기기, 고개를 천천히 둘러보기를 얹는다. 발은 plantFeet 가 그 자리에 고정한다.
   const wide = S.idleWide || 1;
-  const pose = (b, w, look) => plus(S, {   // b: 숨 0..1, w: 체중 (1 = 오른다리), look: 고개 -1..1
-    rootT: [0.03 + 0.025 * w, 0.0, -0.02 - 0.008 * b], root: [0, -3.5 * w, -2 * w],
-    spine: [-1.6 * b + 1.5, 3 * w, 2.5 * w], head: [1.0 * b - 1, -1.5 * w, 5 * look],
-    LArm: [1.2 * aL * b, 1.5 + 1.5 * b, 0], RArm: [1.2 * aR * b, -1.5 - 1.5 * b, 0], LFore: [2 + 2 * b, 0, 0], RFore: [2 + 2 * b, 0, 0] });
+  // 몸은 정면: 골반·가슴·고개의 비틀림(z)은 자세 값을 쓰지 않고 0 근처로 둔다 (공격 자세의 대각선은 공격할 때만)
+  const pose = (b, w, look) => ({ ...plus(S, {
+    rootT: [0.025 * w, 0.0, -0.02 - 0.008 * b],
+    LArm: [1.2 * aL * b, 1.5 + 1.5 * b, 0], RArm: [1.2 * aR * b, -1.5 - 1.5 * b, 0], LFore: [2 + 2 * b, 0, 0], RFore: [2 + 2 * b, 0, 0] }),
+    root: [0, -3 * w, 0],
+    spine: [(S.spine || [0, 0, 0])[0] - 1.6 * b + 1.5, 2.5 * w, 0],
+    head: [(S.head || [0, 0, 0])[0] + 1.0 * b - 1, -1 * w, 5 * look] });
   const idle = { len: 4.0, loop: true, interp: 'spline',
-    feet: { L: { a: [-0.15 * wide, 0.07, ANK], yaw: 12 * D2R }, R: { a: [0.12 * wide, -0.05, ANK], yaw: -9 * D2R } },
-    keys: [[0, pose(0, 0.8, 0)], [0.9, pose(1, 0.9, 0.3)], [2.0, pose(0, 0.6, 0.6)], [2.9, pose(1, 0.75, 0)], [4.0, pose(0, 0.8, 0)]] };
+    feet: { L: { a: [-0.13 * wide, 0.02, ANK], yaw: 8 * D2R }, R: { a: [0.13 * wide, -0.02, ANK], yaw: -8 * D2R } },
+    keys: [[0, pose(0, 0.5, 0)], [0.9, pose(1, 0.6, 0.3)], [2.0, pose(0, 0.3, 0.5)], [2.9, pose(1, 0.45, 0)], [4.0, pose(0, 0.5, 0)]] };
   // v: 게임 속도(m/s, Players.cpp 와 맞춤), len: 한 주기(초), beta: 한 발이 땅에 있는 비율, h: 골반 높이, straight: 다리를 얼마나 펴나
   const W = { v: 1.4, len: 0.95, beta: 0.6, width: 0.1, h: 0.935, bob: 0.012, straight: 0.985, lift: 0.07, kick: 0, heel: 16, toeOff: 28,
     pelvisYaw: 5, pelvisRoll: 4, sway: 0.025, arm: 13, elbow: 10, lean: 3, twist: 6, run: false,
