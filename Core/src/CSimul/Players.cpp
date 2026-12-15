@@ -973,7 +973,8 @@ void PlayerWorld::Step(double dt) {
             const double fx = sin(p.yaw), fy = -cos(p.yaw), rx = -cos(p.yaw), ry = -sin(p.yaw);
             double vx = fx * p.fwd + rx * p.side, vy = fy * p.fwd + ry * p.side;
             const double n = sqrt(vx * vx + vy * vy);
-            const double step = (p.run ? run_ : walk_) * dt;
+            double step = (p.run ? run_ : walk_) * dt;
+            if (p.cls >= 0) step *= p.fwd < 0 ? 0.7 : (p.fwd == 0 ? 0.85 : 1.0);   // game2: 뒤로 0.7 배, 옆으로 0.85 배
             vx = vx / n * step;
             vy = vy / n * step;
             moveBy(i, vx, vy);
@@ -1085,7 +1086,26 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     if (acting) speed = 0;
     const PuppetClip* clip = &pu.clips[0];
     for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == want) clip = &pu.clips[i];
-    p->animT += (vf < -0.2 && speed >= 0.4 ? -dt : dt);   // 뒤로 걸을 때는 거꾸로 재생
+    // game2 8 방향 걸음: 몸 기준 가는 방향(앞 0, 오른쪽 90도, 뒤 180도, 왼쪽 -90도)으로 이웃한 두 동작(앞/뒤/왼/오른)을 섞는다
+    const PuppetClip* clip2 = NULL;
+    double mix = 0;
+    if (game2 && !acting && !p->dead && speed >= 0.4) {
+        const double vs = vx * -cos(p->yaw) + vy * -sin(p->yaw);   // 오른쪽 성분
+        const double a = atan2(vs, vf);                              // -pi..pi
+        const char* fam = p->run ? "Run" : "Walk";
+        static const char* kSuf[4] = {"", "R", "B", "L"};            // 0, 90, 180, -90(=270) 도
+        double u = a / 1.5707963267949;
+        if (u < 0) u += 4.0;
+        const int s0 = static_cast<int>(floor(u)) % 4, s1 = (s0 + 1) % 4;
+        mix = u - floor(u);
+        char n0[16], n1[16];
+        snprintf(n0, sizeof(n0), "%s%s", fam, kSuf[s0]);
+        snprintf(n1, sizeof(n1), "%s%s", fam, kSuf[s1]);
+        const PuppetClip *c0 = NULL, *c1 = NULL;
+        for (size_t i = 0; i < pu.clips.size(); i++) { if (pu.clips[i].name == n0) c0 = &pu.clips[i]; if (pu.clips[i].name == n1) c1 = &pu.clips[i]; }
+        if (c0 && c1) { clip = c0; clip2 = c1; }
+    }
+    p->animT += (!clip2 && vf < -0.2 && speed >= 0.4 ? -dt : dt);   // (뒤 걸음 동작이 없으면) 뒤로 걸을 때는 거꾸로 재생
     // game2 인형은 앞이 GLB -Z (엔진 +Y) 로 만들어져 있어 반 바퀴 돌린다
     dhQuat base = dhQuat::FromAxisAngle(static_cast<float>(p->yaw + (game2 ? 3.14159265358979 : 0.0)), dhVector(0, 0, 1));
     double lift = 0;
@@ -1097,6 +1117,16 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
         double o[7];
         if (acting) puppetPose(pu, *clip, p->actT, false, k, o);
         else puppetPose(pu, *clip, p->animT, true, k, o);
+        if (clip2 && mix > 1e-3) {   // 두 방향 동작을 섞는다 (이동은 직선 보간, 회전은 정규화한 직선 보간)
+            double o2[7];
+            puppetPose(pu, *clip2, p->animT * clip2->length / clip->length, true, k, o2);
+            for (int c = 0; c < 3; c++) o[c] += (o2[c] - o[c]) * mix;
+            const double dot = o[3] * o2[3] + o[4] * o2[4] + o[5] * o2[5] + o[6] * o2[6], sg = dot < 0 ? -1.0 : 1.0;
+            double n = 0;
+            for (int c = 3; c < 7; c++) { o[c] += (o2[c] * sg - o[c]) * mix; n += o[c] * o[c]; }
+            n = sqrt(n);
+            for (int c = 3; c < 7; c++) o[c] /= n;
+        }
         // GLB 좌표(위 +Y, 앞 +Z) -> 엔진 좌표(위 +Z, 앞 -Y): (x, y, z) -> (x, -z, y)
         const dhVector t = base.Rotate(dhVector(static_cast<float>(o[0]), static_cast<float>(-o[2]), static_cast<float>(o[1])));
         const dhQuat q = base * dhQuat(static_cast<float>(o[3]), static_cast<float>(-o[5]), static_cast<float>(o[4]), static_cast<float>(o[6]));

@@ -1440,10 +1440,24 @@ public:
             if (const simul::sim::Player* d = game_->World().Find(ids[k])) game_->World().SetInput(ids[k], 0, 0, 0, atan2(me->x - d->x, -(me->y - d->y)));
         if (++playTick_ % 30 == 0) placeDummies(false);
         // 카메라: 내 캐릭터 머리 쪽을 따라간다 (거리와 높이각은 마우스 휠/끌기 그대로)
+        // 록온 중이면 나와 상대가 같이 보이게: 바라보는 점을 상대 쪽으로 30% 옮기고, 떨어진 만큼 카메라를 뒤로 뺀다
         const dhVector cur = viewer_->CameraTarget();
-        const dhVector want(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z - me->jumpH + 1.4));
+        dhVector want(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z - me->jumpH + 1.4));
+        double dist = viewer_->CameraDistance();
+        const simul::sim::Player* lk = lockId_ ? game_->World().Find(lockId_) : nullptr;
+        if (lk && !lockCam_) { lockCam_ = true; lockBaseDist_ = dist; }
+        else if (!lk && lockCam_) { lockCam_ = false; dist = lockBaseDist_; }
+        if (lk) {
+            const double dx = lk->x - me->x, dy = lk->y - me->y;
+            const double sep = sqrt(dx * dx + dy * dy);
+            want.x += static_cast<float>(dx * 0.3);
+            want.y += static_cast<float>(dy * 0.3);
+            want.z += static_cast<float>((lk->z - lk->jumpH - (me->z - me->jumpH)) * 0.3);
+            const double wantDist = qBound(lockBaseDist_, lockBaseDist_ + sep * 0.5, 20.0 > lockBaseDist_ ? 20.0 : lockBaseDist_);
+            dist += (wantDist - dist) * 0.15;
+        }
         const float k = 0.35f;
-        viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), viewer_->CameraDistance(), camYaw, viewer_->CameraPitch());
+        viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), dist, camYaw, viewer_->CameraPitch());
         if (playTick_ % 6 == 0) { updateHud(me); if (lockId_) updateLockMark(); }
         else if (lockId_ && bubbles_) updateLockMark();
     }
@@ -2507,6 +2521,8 @@ private:
     QLabel* hud_ = nullptr;
     QAction* pickAction_ = nullptr;
     bool mouseLook_ = false;
+    bool lockCam_ = false;            // game2: 록온 카메라를 쓰는 중
+    double lockBaseDist_ = 7.0;       // game2: 록온 전 카메라 거리 (풀면 돌아감)
     int lockId_ = 0;                  // game2: 록온한 상대 (0 이면 없음)          // game2: 마우스를 잡아 두고 움직인 만큼 시점을 돌린다   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
     QMenu* viewMenu_ = nullptr;
     int playTick_ = 0;
