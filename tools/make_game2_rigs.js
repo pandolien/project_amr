@@ -814,7 +814,8 @@ function strikeClip(S, spec, hasBow) {
     const ft = {};
     for (const s of ['L', 'R']) {
       const f = holdTrack(spec.feet[s], t);   // [x, y, 들림, 방위(도)]
-      ft[s] = { a: [f[0], f[1] - d, ANK + Math.max(0, f[2])], yaw: f[3] * D2R };
+      const mv = spec.dir || [0, 1];   // 게임이 미는 방향 (몸 기준, 기본 앞)
+      ft[s] = { a: [f[0] - mv[0] * d, f[1] - mv[1] * d, ANK + Math.max(0, f[2])], yaw: f[3] * D2R };
     }
     // 다리가 닿도록 골반을 낮춘다
     for (let it = 0; it < 3; it++) {
@@ -830,39 +831,64 @@ function strikeClip(S, spec, hasBow) {
       P.rootT[2] -= drop;
     }
     for (const s of ['L', 'R']) { solveLeg(P, s, ft[s].a, ft[s].yaw, hasBow); P[s + 'Toe'] = [0, 0, 0]; }
-    // 손: 땅 기준 궤적도 게임이 밀어 준 만큼 뒤로 (몸과 같이 간다: 손 궤적은 몸 기준으로 쓴다)
-    const H = track(spec.hand, t);
-    const pole = spec.pole ? track(spec.pole, t) : [0.3, -0.3, -1];
-    solveArm(P, 'R', H, pole, hasBow);
-    if (spec.lhand) solveArm(P, 'L', track(spec.lhand, t), spec.lpole ? track(spec.lpole, t) : [-0.6, -0.2, -1], hasBow);   // 왼손(방패·석궁 받침)도 궤적으로
-    // 날 방향: 가슴 축에서 손 쪽으로 (팔과 같은 방향으로 뻗음) + 들림, 날이 나가는 쪽 = 손이 움직이는 방향
-    const Wn = worldPoses(localPoses(P, hasBow), J);
-    let blade;
-    if (spec.blade) blade = nrm(track(spec.blade, t));
-    else if (spec.bladeYaw) { const a = track(spec.bladeYaw, t) * D2R; blade = nrm([-Math.sin(a), Math.cos(a), track(spec.tilt || [[0, 0]], t)]); }   // 날 방향을 각도로 (0 = 앞, + = 왼쪽)
-    else { const c = Wn.chest.t, r = nrm([H[0] - c[0], H[1] - c[1], 0]), tl = track(spec.tilt || [[0, 0.2]], t); blade = nrm([r[0], r[1], tl]); }
-    const H2 = track(spec.hand, Math.min(spec.len, t + dt));
-    let edge = spec.edge ? track(spec.edge, t) : prevH ? sub(H2, prevH) : prevEdge;   // 창·석궁처럼 날 쪽이 없으면 edge 로 손 돌림을 정한다
-    if (Math.hypot(edge[0], edge[1], edge[2]) < 1e-3) edge = prevEdge; else edge = nrm(edge);
-    if (Math.abs(dot(edge, blade)) > 0.95) edge = prevEdge;
-    prevEdge = edge; prevH = H;
-    prevQ = setHand(P, 'R', blade, edge, hasBow, prevQ);
-    if (spec.twoHand) {   // 양손잡기: 왼손을 창대 위(오른손에서 twoHand m 앞)에 쥐게 한다. 손 방향은 오른손과 같게
-      const W = worldPoses(localPoses(P, hasBow), J), qR = W.RHand.q, dir = qRot(qR, [0, 1, 0]);
-      const grip = add(W.RHand.t, qRot(qR, [0, 0, -0.06]));
-      //   왼손이 닿는 곳: 창대에서 왼 어깨에 가장 가까운 점 쪽으로 미끄러진다 (오른손에서 0.3~twoHand+0.3 m 사이)
-      const near = dot(sub(W.LArm.t, grip), dir), sl = Math.max(0.3, Math.min(spec.twoHand + 0.3, 0.5 * (near + spec.twoHand)));
-      const pt = add(grip, scl(dir, sl));
-      const qL = qTwo([0, 1, 0], [1, 0, 0], dir, qRot(qR, [1, 0, 0]));
-      solveArm(P, 'L', sub(pt, qRot(qL, [0, 0, -0.06])), spec.lpole ? track(spec.lpole, t) : [-0.6, -0.4, -1], hasBow);
-      const W2 = worldPoses(localPoses(P, hasBow), J);
-      P.LHand = qToEuler(qMul(qInv(W2.LFore.q), qL));
+    if (spec.noArms) {   // 팔은 IK 없이 자세에 더하기만 (대시처럼 무기를 쓰지 않는 동작)
+      for (const [j, tr] of [['RArm', spec.armR], ['LArm', spec.armL], ['RFore', spec.foreR], ['LFore', spec.foreL]]) if (tr) { const d = track(tr, t); P[j] = P[j].map((v, k) => v + d[k]); }
+    } else {
+      // 손: 땅 기준 궤적도 게임이 밀어 준 만큼 뒤로 (몸과 같이 간다: 손 궤적은 몸 기준으로 쓴다)
+      const H = track(spec.hand, t);
+      const pole = spec.pole ? track(spec.pole, t) : [0.3, -0.3, -1];
+      solveArm(P, 'R', H, pole, hasBow);
+      if (spec.lhand) solveArm(P, 'L', track(spec.lhand, t), spec.lpole ? track(spec.lpole, t) : [-0.6, -0.2, -1], hasBow);   // 왼손(방패·석궁 받침)도 궤적으로
+      // 날 방향: 가슴 축에서 손 쪽으로 (팔과 같은 방향으로 뻗음) + 들림, 날이 나가는 쪽 = 손이 움직이는 방향
+      const Wn = worldPoses(localPoses(P, hasBow), J);
+      let blade;
+      if (spec.blade) blade = nrm(track(spec.blade, t));
+      else if (spec.bladeYaw) { const a = track(spec.bladeYaw, t) * D2R; blade = nrm([-Math.sin(a), Math.cos(a), track(spec.tilt || [[0, 0]], t)]); }   // 날 방향을 각도로 (0 = 앞, + = 왼쪽)
+      else { const c = Wn.chest.t, r = nrm([H[0] - c[0], H[1] - c[1], 0]), tl = track(spec.tilt || [[0, 0.2]], t); blade = nrm([r[0], r[1], tl]); }
+      const H2 = track(spec.hand, Math.min(spec.len, t + dt));
+      let edge = spec.edge ? track(spec.edge, t) : prevH ? sub(H2, prevH) : prevEdge;   // 창·석궁처럼 날 쪽이 없으면 edge 로 손 돌림을 정한다
+      if (Math.hypot(edge[0], edge[1], edge[2]) < 1e-3) edge = prevEdge; else edge = nrm(edge);
+      if (Math.abs(dot(edge, blade)) > 0.95) edge = prevEdge;
+      prevEdge = edge; prevH = H;
+      prevQ = setHand(P, 'R', blade, edge, hasBow, prevQ);
+      if (spec.twoHand) {   // 양손잡기: 왼손을 창대 위(오른손에서 twoHand m 앞)에 쥐게 한다. 손 방향은 오른손과 같게
+        const W = worldPoses(localPoses(P, hasBow), J), qR = W.RHand.q, dir = qRot(qR, [0, 1, 0]);
+        const grip = add(W.RHand.t, qRot(qR, [0, 0, -0.06]));
+        //   왼손이 닿는 곳: 창대에서 왼 어깨에 가장 가까운 점 쪽으로 미끄러진다 (오른손에서 0.3~twoHand+0.3 m 사이)
+        const near = dot(sub(W.LArm.t, grip), dir), sl = Math.max(0.3, Math.min(spec.twoHand + 0.3, 0.5 * (near + spec.twoHand)));
+        const pt = add(grip, scl(dir, sl));
+        const qL = qTwo([0, 1, 0], [1, 0, 0], dir, qRot(qR, [1, 0, 0]));
+        solveArm(P, 'L', sub(pt, qRot(qL, [0, 0, -0.06])), spec.lpole ? track(spec.lpole, t) : [-0.6, -0.4, -1], hasBow);
+        const W2 = worldPoses(localPoses(P, hasBow), J);
+        P.LHand = qToEuler(qMul(qInv(W2.LFore.q), qL));
+      }
     }
     keys.push([t, P]);
   }
   return { len: spec.len, linear: true, solved: true, keys };
 }
 
+// 대시 (예전 구르기 자리): 몸은 보던 쪽을 그대로 보고 앞/뒤/왼쪽/오른쪽으로 0.45 초에 튀어 나간다 (게임: Players.cpp 대시, 0.02~0.32 초에 미끄러짐)
+//   앞: 몸을 숙이고 왼발부터 크게 / 뒤: 오른발부터 짧게 뒤로 뛰며 몸은 살짝 숙인 채 / 옆: 가는 쪽 발부터, 몸을 그쪽으로 기울인다
+const DASH_DIST = 3.2, DASH_K = { F: 1.0, B: 0.7, L: 0.85, R: 0.85 };
+function dashClip(S, dir) {
+  const u = { F: [0, 1], B: [0, -1], L: [-1, 0], R: [1, 0] }[dir], dist = DASH_DIST * DASH_K[dir], M = [0.02, 0.32];
+  const Dd = (t) => dist * smooth(Math.max(0, Math.min(1, (t - M[0]) / (M[1] - M[0]))));
+  const base = { L: [-0.13, 0.02, 0, 8], R: [0.13, -0.02, 0, -8] };
+  const at = (f, d, lift) => [f[0] + u[0] * d, f[1] + u[1] * d, 0, f[3], lift || 0];
+  const lead = { F: 'L', B: 'R', L: 'L', R: 'R' }[dir], trail = lead === 'L' ? 'R' : 'L', ahead = dir === 'B' ? 0.18 : 0.3;
+  const feet = {};
+  feet[lead] = [[0, at(base[lead], 0)], [0.03, at(base[lead], 0)], [0.22, at(base[lead], Dd(0.22) + ahead, 0.1)], [0.34, at(base[lead], Dd(0.22) + ahead)], [0.44, at(base[lead], dist, 0.03)], [0.45, at(base[lead], dist)]];
+  feet[trail] = [[0, at(base[trail], 0)], [0.07, at(base[trail], Dd(0.07))], [0.34, at(base[trail], dist, 0.12)], [0.45, at(base[trail], dist)]];
+  const lean = { F: -20, B: -7, L: -6, R: -6 }[dir], roll = { F: 0, B: 0, L: -9, R: 9 }[dir];
+  const swing = { F: -28, B: 18, L: 0, R: 0 }[dir], out = { F: 0, B: 0, L: 14, R: 14 }[dir];
+  return strikeClip(S, { len: 0.45, dist, move: M, dir: u, noArms: true, feet,
+    drop: [[0, 0], [0.06, -0.05], [0.2, -0.1], [0.36, -0.07], [0.45, 0]], lean: [[0, 0], [0.1, lean], [0.3, lean * 0.7], [0.45, 0]],
+    roll: [[0, 0], [0.1, roll], [0.3, roll * 0.6], [0.45, 0]], shift: [[0, [0, 0, 0]], [0.45, [0, 0, 0]]],
+    yaw: [[0, 0], [0.45, 0]], twist: [[0, 0], [0.15, dir === 'L' ? 6 : dir === 'R' ? -6 : 0], [0.45, 0]],
+    armR: [[0, [0, 0, 0]], [0.14, [swing, -out, 0]], [0.32, [swing * 0.5, -out * 0.6, 0]], [0.45, [0, 0, 0]]],
+    armL: [[0, [0, 0, 0]], [0.14, [swing * 0.8, out, 0]], [0.32, [swing * 0.4, out * 0.6, 0]], [0.45, [0, 0, 0]]] });
+}
 // ---- 캐릭터별 공격
 function assassinClips(S) {
   const c = locomotion(S, [1, 1]);
@@ -908,8 +934,7 @@ function assassinClips(S) {
     hand: [[0, GUARD], [0.3, [0.27, -0.02, 1.04]], [0.42, [0.28, -0.04, 1.02]], [0.5, [0.18, 0.45, 1.06]], [0.56, [0.06, 1.05, 1.08]], [0.64, [0.05, 1.05, 1.08]], [0.76, [0.07, 0.92, 1.1]], [1.0, GUARD]],
     blade: [[0, [0, 1, 0.3]], [0.3, [0.05, 1, 0.1]], [0.42, [0.05, 1, 0.1]], [0.56, [0, 1, -0.04]], [0.76, [0, 1, 0]], [1.0, [0, 1, 0.3]]],
     pole: [[0, [0.2, -0.2, -1]], [0.3, [0.5, -0.5, -0.6]], [0.56, [0.7, -0.2, -0.7]], [1.0, [0.2, -0.2, -1]]] });
-  c.Dodge = dodge(S); c.Roll = roll(S);
-  c.RollAttack = rollAttack(S, [[0, lunge], [0.2, lunge], [0.4, {}]], 0.4);
+  for (const d of ['F', 'B', 'L', 'R']) c['Dash' + d] = dashClip(S, d);   // 대시 4 방향 (구르기·회피·구르기 공격은 뺐다)
   return c;
 }
 function spearmanClips(S) {
@@ -986,8 +1011,7 @@ function spearmanClips(S) {
   // 구르기 공격 끝 자세
   const lunge = plus(S, { rootT: [0, 0, -0.2], spine: [-22, 0, -14], LUpLeg: [55, 0, 0], LLeg: [-60, 0, 0], RUpLeg: [-38, 0, 0], RLeg: [-8, 0, 0], RFoot: [40, 0, 0],
     RArm: [72, 12, 0], RFore: [6, 0, 0], RHand: [-78, 0, 0], LArm: [10, 0, 0] });
-  c.Dodge = dodge(S); c.Roll = roll(S);
-  c.RollAttack = rollAttack(S, [[0, lunge], [0.25, lunge], [0.45, {}]], 0.45);
+  for (const d of ['F', 'B', 'L', 'R']) c['Dash' + d] = dashClip(S, d);   // 대시 4 방향 (구르기·회피·구르기 공격은 뺐다)
   return c;
 }
 function archerClips(S) {
@@ -1008,11 +1032,10 @@ function archerClips(S) {
   const draw = plus(S, { ...side, RArm: [88, -90, 70], RFore: [150, 0, 0] });
   const release = plus(S, { ...side, LArm: [84, 0, 60], RArm: [80, -90, 100], RFore: [90, 0, 0] });
   c.HeavyAttack = { len: 2.4, keys: [[0, {}], [0.3, reach], [0.4, { ...reach, bow: 1 }], [0.7, hold], [1.4, draw], [1.6, release], [1.9, release], [2.15, { ...reach, bow: 1 }], [2.25, reach], [2.4, {}]] };
-  c.Dodge = dodge(S); c.Roll = roll(S);
-  c.RollAttack = rollAttack(S, [[0, slide], [0.12, { ...slide, RFore: [88, 0, 0] }], [0.25, slide], [0.45, {}]], 0.45);
+  for (const d of ['F', 'B', 'L', 'R']) c['Dash' + d] = dashClip(S, d);   // 대시 4 방향 (구르기·회피·구르기 공격은 뺐다)
   return c;
 }
-const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack', 'Attack_2H', 'DashAttack_2H', 'HeavyAttack_2H', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack', 'Hold2_Spear2H'];
+const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'DashF', 'DashB', 'DashL', 'DashR', 'DashAttack', 'HeavyAttack', 'Attack_2H', 'DashAttack_2H', 'HeavyAttack_2H', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack', 'Hold2_Spear2H'];
 const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n])).filter((n) => clips[n]);
 
 // ---------------------------------------------------------------- 발 고정 (기구학): 공격·서기·회피 동작을 깔끔하게

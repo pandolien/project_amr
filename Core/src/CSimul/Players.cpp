@@ -775,7 +775,7 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
             {0.50, 0.19, 0.30, 1.9, 0.50, 10, 0, 0, 0.06, 0.30},     // 평타 (1타/2타): 0.06~0.30 초에 반 걸음
             {1.00, 0.56, 1.00, 2.2, 0.60, 18, 0, 0, 0.34, 0.62},     // 강공격: 낮췄다가(0.34 초까지 제자리) 뛰어들며 찌르기
             {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},   // 회피
-            {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},   // 구르기
+            {0.45, -1.0, 3.20, 0.0, 0.00, 0, 0.02, 0.30, 0.02, 0.32},   // 대시 (예전 구르기 자리): 누른 방향으로, 앞 3.2 / 옆 2.7 / 뒤 2.2 m
             {0.80, 0.36, 1.80, 2.0, 0.60, 14, 0, 0},     // 대시 공격
             {0.95, 0.65, 3.50, 2.0, 0.50, 12, 0.00, 0.45},  // 구르기 공격
         },
@@ -784,7 +784,7 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
             {0.80, 0.30, 0.30, 2.9, 0.85, 9, 0, 0, 0.10, 0.42},     // 찌르기: 반 걸음 들어가며
             {1.30, 0.72, 0.50, 3.0, 0.00, 16, 0, 0, 0.50, 0.82},    // 쓸어 치기: 오른발을 내디디며
             {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},
-            {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},
+            {0.45, -1.0, 3.20, 0.0, 0.00, 0, 0.02, 0.30, 0.02, 0.32},
             {0.90, 0.42, 2.50, 3.0, 0.80, 12, 0, 0, 0.00, 0.50},    // 대시 찌르기: 0.5 초 동안 뛰어든다
             {1.00, 0.70, 3.50, 3.0, 0.80, 10, 0.00, 0.45},
         },
@@ -793,7 +793,7 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
             {0.90, 0.30, 0.00, 15.0, 0.97, 8, 0, 0},
             {2.40, 1.45, 0.00, 40.0, 0.985, 30, 0, 0},
             {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},
-            {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},
+            {0.45, -1.0, 3.20, 0.0, 0.00, 0, 0.02, 0.30, 0.02, 0.32},
             {0.90, 0.50, 2.50, 12.0, 0.95, 7, 0, 0},
             {1.00, 0.70, 3.50, 12.0, 0.95, 7, 0.00, 0.45},
         },
@@ -808,7 +808,10 @@ const char* PlayerWorld::ActClip(int cls, int act, int combo, bool twoHand) {
         case kActAttack: return cls == 0 ? (combo % 2 ? "Attack2" : "Attack1") : (two ? "Attack_2H" : "Attack");
         case kActHeavy: return two ? "HeavyAttack_2H" : "HeavyAttack";
         case kActDodge: return "Dodge";
-        case kActRoll: return "Roll";
+        case kActRoll: {   // 대시: combo 에 방향 (0 앞, 1 뒤, 2 왼쪽, 3 오른쪽)
+            static const char* kDash[4] = {"DashF", "DashB", "DashL", "DashR"};
+            return kDash[(combo >= 0 && combo < 4) ? combo : 0];
+        }
         case kActDash: return two ? "DashAttack_2H" : "DashAttack";
         case kActRollAttack: return "RollAttack";
         default: return "";
@@ -859,7 +862,7 @@ bool PlayerWorld::Act(int id, int act) {
     int k = act;
     bool chain = false;
     if (k == kActAttack) {
-        if (p->act == kActRoll && p->actT < p->actLen * 0.8) k = kActRollAttack;                 // 구르는 중에 치면 구르기 공격
+        if (p->act == kActRoll && p->actT >= p->actLen * 0.6) p->act = kActNone;                  // 대시 끝무렵에 치면 대시를 끊고 바로 평타
         else if (p->act == kActAttack && p->actT >= p->actLen * 0.55) chain = true;               // 평타 이어 치기 (암살자 1타 -> 2타)
         else if (p->act != kActNone) return false;
         else if (p->run && p->fwd > 0) k = kActDash;                                              // 달리면서 치면 대시 공격
@@ -872,7 +875,9 @@ bool PlayerWorld::Act(int id, int act) {
     double dx = fx, dy = fy;
     if (k == kActDodge) {   // 회피: 옆 입력이 있으면 그쪽으로, 없으면 뒤로
         if (p->side != 0) { dx = rx * p->side; dy = ry * p->side; } else { dx = -fx; dy = -fy; }
-    } else if (k == kActRoll && (p->fwd != 0 || p->side != 0)) {   // 구르기: 누르고 있는 방향으로
+    } else if (k == kActRoll && p->fwd == 0 && p->side == 0) {   // 대시: 방향 입력이 없으면 뒤로
+        dx = -fx; dy = -fy;
+    } else if (k == kActRoll) {   // 대시: 누르고 있는 방향으로
         dx = fx * p->fwd + rx * p->side; dy = fy * p->fwd + ry * p->side;
         const double n = sqrt(dx * dx + dy * dy);
         dx /= n; dy /= n;
@@ -880,12 +885,18 @@ bool PlayerWorld::Act(int id, int act) {
         dx = p->actDx; dy = p->actDy;
     }
     p->combo = chain ? p->combo + 1 : 0;
+    double dist = s.dist;
+    if (k == kActRoll) {   // 대시는 몸이 보는 쪽 기준 가는 방향으로 동작(앞/뒤/옆)과 거리가 다르다. combo 에 방향을 적어 둔다
+        const double af = dx * fx + dy * fy, ar = dx * rx + dy * ry;
+        if (fabs(af) >= fabs(ar)) { p->combo = af >= 0 ? 0 : 1; dist *= af >= 0 ? 1.0 : 0.7; }
+        else { p->combo = ar > 0 ? 3 : 2; dist *= 0.85; }
+    }
     p->act = k;
     p->actId++;
     p->actT = 0;
     p->actLen = s.len;
     p->actDx = dx; p->actDy = dy;
-    p->actDist = s.dist;
+    p->actDist = dist;
     p->actYaw = atan2(dx, -dy);
     p->actHit = s.hitAt < 0;
     if (k == kActDodge || k == kActRoll) p->actCd = s.len + 0.35;
@@ -985,7 +996,7 @@ void PlayerWorld::Step(double dt) {
         if (p.stun > 0) { p.stun -= dt; p.fwd = p.side = p.run = 0; }
         if (p.actCd > 0) p.actCd -= dt;
         if (p.act != kActNone && p.cls >= 0) {   // game2 동작 중: 입력 대신 동작이 몸을 옮긴다
-            if (p.act == kActRoll || p.act == kActRollAttack) p.yaw = p.actYaw;
+            if (p.act == kActRollAttack) p.yaw = p.actYaw;   // (대시는 몸 방향을 그대로 둔다: 뒤·옆 대시)
             p.mvx = p.mvy = 0;
             stepAct(p, i, dt);
         } else if (p.cls >= 0) {   // game2: 입력 속도로 서서히 다가간다 (출발 약 0.15 초, 멈춤 약 0.1 초)

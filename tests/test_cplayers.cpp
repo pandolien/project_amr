@@ -446,6 +446,13 @@ void testGame2() {
     w.SetInput(1, 0, 0, 0, 0);
     w.Step(0.05);
     check(y0 - a->y > 1.7 && y0 - a->y < 2.0, "대시 공격으로 약 1.8 m 나아간다");
+    // 대시: 방향 입력이 없으면 뒤로 (거리 0.7 배), 몸 방향은 그대로
+    for (int i = 0; i < 10; i++) w.Step(0.05);
+    w.SetInput(1, 0, 0, 0, 0);
+    const double dy0 = a->y, yaw0 = a->yaw;
+    check(w.Act(1, PlayerWorld::kActRoll) && a->combo == 1 && strcmp(PlayerWorld::ActClip(0, PlayerWorld::kActRoll, a->combo), "DashB") == 0, "입력 없이 대시 = 뒤로 (DashB)");
+    for (int i = 0; i < 10; i++) w.Step(0.05);
+    check(fabs((a->y - dy0) - 3.2 * 0.7) < 0.1 && fabs(a->yaw - yaw0) < 1e-6, "뒤 대시는 약 2.2 m 물러나고 몸은 돌지 않는다");
     check(strcmp(PlayerWorld::ActClip(1, PlayerWorld::kActAttack, 0, true), "Attack_2H") == 0 && strcmp(PlayerWorld::ActClip(1, PlayerWorld::kActHeavy, 0, false), "HeavyAttack") == 0 &&
           strcmp(PlayerWorld::ActClip(0, PlayerWorld::kActAttack, 1, true), "Attack2") == 0, "양손잡기는 창병만 _2H 동작");
     // 궁수는 멀리 맞힌다
