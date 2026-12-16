@@ -16,6 +16,7 @@
 #include "CSimul/AStar.h"
 #include "CSimul/Chat.h"
 #include "CSimul/Engine.h"
+#include "CSimul/Particles.h"
 
 namespace simul {
 namespace sim {
@@ -104,6 +105,7 @@ struct Pack { double x, y, z; int kind; double cd; };
 struct Shot { double x0, y0, x1, y1, z, t, T; int kind; int owner; };
 struct Zone { double x, y, z, r; int kind; double left; };
 struct Missile { double x, y, z, vx, vy, left; int owner, kind, damage; };   // game2 날아가는 것: kind 0 투척 단검, 1 투창, 2 표식 화살, 3 석궁 화살
+struct FxEvent { int kind, who; double x, y, z, dx, dy, dz; };              // game2 화면 효과를 낼 일 (kind = Particles::Kind, who = 일으킨 사람)
 struct Trap { double x, y, z, arm; int owner; };                                // game2 궁수 덫 (arm: 깔린 뒤 작동까지 남은 시간)   // kind 0 기절(터지는 순간만 보임), 1 연막
 struct Enemy {
     int id;                  // 화면/통신용 번호 (1000 + 순서)
@@ -238,6 +240,10 @@ public:
     const Missile& MissileAt(int i) const { return missiles_[static_cast<size_t>(i)]; }
     int TrapCount() const { return static_cast<int>(traps_.size()); }
     const Trap& TrapAt(int i) const { return traps_[static_cast<size_t>(i)]; }
+    // 화면 효과를 낼 일 (맞음, 막음, 대시·착지 먼지, 연기 ...). 화면 쪽이 읽고 ClearFx 로 비운다 (안 비우면 512 개에서 멈춘다)
+    int FxCount() const { return static_cast<int>(fx_.size()); }
+    const FxEvent& FxAt(int i) const { return fx_[static_cast<size_t>(i)]; }
+    void ClearFx() { fx_.clear(); }
     static const int kClasses = 3;                                 // 0 암살자, 1 창병, 2 궁수
     struct ActSpec { double len, hitAt, dist, reach, cosCone; int damage; double invFrom, invTo, moveFrom, moveTo; };   // 길이, 판정 시각, 가는 거리, 닿는 거리, 앞쪽 각도 cos, 피해, 무적 구간, 미끄러지는 구간(초, 없으면 처음부터 끝까지 u(2-u))
     static const ActSpec& SpecOf(int cls, int act);
@@ -289,6 +295,8 @@ private:
     void moveBy(size_t i, double vx, double vy);                  // 접속자 i 를 (vx, vy) 만큼 옮긴다 (장애물/사람에 밀리고 물가에서 멈춘다)
     void stepAct(Player& p, size_t i, double dt);                  // game2 동작 진행 (미끄러짐, 판정)
     bool invulnerable(const Player& p) const;                      // 회피/구르기 중 무적 구간
+    void emitFx(int kind, int who, double x, double y, double z, double dx, double dy, double dz);
+    Array<FxEvent> fx_;
     void doSkill(Player& p, size_t i, int slot);                   // game2 기술이 나가는 순간 (판정 시각)
     void stepSkills(double dt);                                    // game2 날아가는 것, 덫, 상태 시간
     bool hitPlayer(Player* a, Player* t, int damage);              // 사람이 사람을 맞힌다: 뒤치기(암살자 2배), 방패 막기(앞쪽 -70%), 은신 풀림

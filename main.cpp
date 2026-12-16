@@ -1369,6 +1369,8 @@ public:
         if (!game_->Join(kMe, "나")) { logError(QString::fromUtf8("game2: 내 캐릭터를 세울 수 없습니다")); return; }
         game_->SetViewerId(kMe);
         if (!skillFx_) { skillFx_ = new SkillFx(viewer_, viewer_); skillFx_->resize(viewer_->size()); skillFx_->show(); }
+        viewer_->SetParticles(&particles_);   // 파티클 이펙트 (맞음 불꽃, 먼지, 연기 ...)
+        fxClock_.start();
         skillFx_->SetWorld(&game_->World(), kMe);
         game_->Join(kDummyA, "허수아비_창병");
         game_->Join(kDummyB, "허수아비_궁수");
@@ -1472,6 +1474,38 @@ public:
         }
         bubbles_->Update(all);
     }
+    // game2 파티클: 게임이 쌓아 둔 효과(맞음, 막음, 먼지, 연기 ...)를 뿌리고, 날아가는 것의 꼬리와 표식 반짝임을 더한 뒤 움직인다.
+    //   멀리 있는 은신한 사람이 일으킨 먼지는 뿌리지 않는다 (은신이 들키지 않게)
+    void stepParticles(const simul::sim::Player* me) {
+        simul::sim::PlayerWorld& w = game_->World();
+        double dt = fxClock_.isValid() ? fxClock_.restart() / 1000.0 : 0.05;
+        if (dt > 0.1) dt = 0.1;
+        auto hidden = [&](int id) {
+            const simul::sim::Player* p = w.Find(id);
+            if (!p || id == kMe || p->stealth <= 0) return false;
+            const double dx = p->x - me->x, dy = p->y - me->y;
+            return dx * dx + dy * dy > 9.0;
+        };
+        auto ground = [&](double x, double y, double z) { const double g = w.SurfaceAt(x, y, z); return static_cast<float>(g > -50 ? g : z - 1.0); };
+        for (int i = 0; i < w.FxCount(); i++) {
+            const simul::sim::FxEvent& e = w.FxAt(i);
+            if (e.kind != simul::sim::Particles::kSmoke && e.kind != simul::sim::Particles::kHitSpark && e.kind != simul::sim::Particles::kBlockSpark && hidden(e.who)) continue;
+            particles_.Emit(e.kind, static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(e.z), static_cast<float>(e.dx), static_cast<float>(e.dy), static_cast<float>(e.dz), ground(e.x, e.y, e.z));
+        }
+        w.ClearFx();
+        for (int i = 0; i < w.MissileCount(); i++) {   // 꼬리
+            const simul::sim::Missile& m = w.MissileAt(i);
+            particles_.Emit(m.kind == 2 ? simul::sim::Particles::kMarkTrail : simul::sim::Particles::kTrail, static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z),
+                            static_cast<float>(-m.vx), static_cast<float>(-m.vy), 0.0f, -1e9f);
+        }
+        for (int i = 0; i < w.Count(); i++) {   // 표식이 붙은 사람: 머리 위에 붉은 반짝임
+            const simul::sim::Player& p = w.At(i);
+            if (p.markT > 0 && !p.dead && playTick_ % 3 == 0 && !hidden(p.id))
+                particles_.Emit(simul::sim::Particles::kMarkGlow, static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z + 2.05), 0.0f, 0.0f, 1.0f, -1e9f);
+        }
+        particles_.Step(static_cast<float>(dt));
+    }
+
     void localTick() {
         simul::sim::Player* me = game_->World().Find(kMe);
         if (!me) return;
@@ -1529,6 +1563,7 @@ public:
         }
         const float k = 0.35f;
         viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), dist, camYaw, viewer_->CameraPitch());
+        stepParticles(me);
         if (skillFx_) { if (skillFx_->size() != viewer_->size()) skillFx_->resize(viewer_->size()); skillFx_->update(); }
         if (playTick_ % 6 == 0) { updateHud(me); updateLockMark(); }
         else if (bubbles_) updateLockMark();
@@ -2617,6 +2652,8 @@ private:
     bool mouseLook_ = false;
     bool lockCam_ = false;            // game2: 록온 카메라를 쓰는 중
     double lockBaseDist_ = 7.0;       // game2: 록온 전 카메라 거리 (풀면 돌아감)
+    simul::sim::Particles particles_;  // game2: 파티클 이펙트
+    QElapsedTimer fxClock_;
     SkillFx* skillFx_ = nullptr;      // game2: 기술 효과 (날아가는 것, 덫)
     int holdIdx_ = 0;                 // game2: H 로 고르는 드는 자세 (0 빈손)
     bool twoHand_ = false;            // game2: G 로 켜는 양손잡기 (창병)

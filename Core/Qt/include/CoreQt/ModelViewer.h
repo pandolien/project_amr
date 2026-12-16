@@ -39,6 +39,8 @@
 // 3D 모델 / URDF 로봇 뷰어 (QOpenGLWidget, OpenGL 2.1 호환, Qt 5.12).
 //   마우스: 왼쪽 드래그 = 회전, 오른쪽/가운데 드래그 = 이동, 휠 = 확대/축소, 더블클릭 = 화면에 맞춤
 //   좌표계: Z-up (URDF 규약). GLB(Y-up)는 LoadFile 에서 Z-up 으로 맞춘다.
+namespace simul { namespace sim { class Particles; } }
+
 class ModelViewer : public QOpenGLWidget, protected QOpenGLFunctions {
     Q_OBJECT
 public:
@@ -89,6 +91,8 @@ public:
     void SetCamera(const dhVector& target, double distance, double yaw, double pitch);
     // 월드 좌표 한 점이 3D 화면의 어디에 보이는지 (화면 좌표, 위젯 왼쪽 위가 원점). 카메라 뒤에 있거나 화면 밖이면 false.
     bool WorldToScreen(const dhVector& world, QPointF* screen) const;
+    // 파티클 이펙트: 이 목록을 매 그림마다 읽어 카메라를 보는 작은 사각형으로 그린다 (목록은 부르는 쪽이 갖고 움직인다). nullptr 이면 안 그림
+    void SetParticles(const simul::sim::Particles* p) { particles_ = p; update(); }
     dhVector CameraTarget() const { return dhVector(target_.x(), target_.y(), target_.z()); }
     double CameraDistance() const { return static_cast<double>(dist_); }
     double CameraYaw() const { return static_cast<double>(yaw_); }
@@ -363,6 +367,9 @@ private:
     void paintSunOverlay(const QMatrix4x4& proj, const QMatrix4x4& view);   // 나침반 글자와 방위각/고도 글자 (QPainter)
     void sunGuideGeometry(QVector3D* origin, float* length) const;
     simul::UniquePtr<QOpenGLShaderProgram> skyProg_;
+    simul::UniquePtr<QOpenGLShaderProgram> particleProg_;
+    const simul::sim::Particles* particles_ = nullptr;
+    void drawParticles(const QMatrix4x4& proj, const QMatrix4x4& view);
     void drawSky(const QMatrix4x4& proj, const QMatrix4x4& view, const SunLighting& sun);
     QString shaderLog_;
     SunSettings sunSettings_;

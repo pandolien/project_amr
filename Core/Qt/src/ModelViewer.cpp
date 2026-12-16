@@ -1,6 +1,7 @@
 #include "CKinematics/IK.h"
 #include "CoreQt/QtString.h"
 #include "CoreQt/ModelViewer.h"
+#include "CSimul/Particles.h"
 
 #include <string.h>
 
@@ -202,6 +203,41 @@ const char* kShadowFragmentShader =
     "    vec4 e = fract(d * vec4(1.0, 255.0, 65025.0, 16581375.0));\n"
     "    e -= e.yzww * vec4(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 0.0);\n"
     "    gl_FragColor = e;\n"
+    "}\n";
+
+// 파티클: 카메라 공간에서 만든 사각형 (CPU 가 모서리를 카메라 쪽으로 세워 보낸다). 조각마다 모양(부드러운 원, 고리, 반짝임)을 계산한다
+const char* kParticleVertexShader =
+    "#version 120\n"
+    "attribute vec3 aPos;\n"      // 카메라 공간 위치
+    "attribute vec2 aUV;\n"       // 사각형 안 위치 (-1..1)
+    "attribute vec4 aColor;\n"
+    "attribute float aShape;\n"
+    "uniform mat4 uProj;\n"
+    "varying vec2 vUV;\n"
+    "varying vec4 vColor;\n"
+    "varying float vShape;\n"
+    "void main() {\n"
+    "    vUV = aUV; vColor = aColor; vShape = aShape;\n"
+    "    gl_Position = uProj * vec4(aPos, 1.0);\n"
+    "}\n";
+
+const char* kParticleFragmentShader =
+    "#version 120\n"
+    "varying vec2 vUV;\n"
+    "varying vec4 vColor;\n"
+    "varying float vShape;\n"
+    "void main() {\n"
+    "    float r = length(vUV);\n"
+    "    if (r > 1.0) discard;\n"
+    "    float a;\n"
+    "    if (vShape < 0.5) a = pow(1.0 - r, 1.6);\n"                                                   // 부드러운 원
+    "    else if (vShape < 1.5) a = smoothstep(0.62, 0.86, r) * (1.0 - smoothstep(0.9, 1.0, r));\n"     // 고리
+    "    else {\n"                                                                                        // 반짝임 (십자 + 가운데)
+    "        vec2 q = abs(vUV);\n"
+    "        a = max(exp(-q.x * 9.0) * (1.0 - q.y), exp(-q.y * 9.0) * (1.0 - q.x));\n"
+    "        a = max(a, pow(max(0.0, 1.0 - r * 2.2), 2.0));\n"
+    "    }\n"
+    "    gl_FragColor = vec4(vColor.rgb, vColor.a * a);\n"
     "}\n";
 
 // 하늘: 화면 전체를 덮는 삼각형 하나에 시선 방향별로 색을 계산한다 (하늘색 그라데이션 + 프랙탈 값 잡음 구름 + 태양 빛무리).
@@ -1568,6 +1604,18 @@ void ModelViewer::initializeGL() {
         fprintf(stderr, "%s\n", skyProg_->log().toUtf8().constData());
         skyProg_.reset();
     }
+    particleProg_.reset(new QOpenGLShaderProgram);
+    particleProg_->addShaderFromSourceCode(QOpenGLShader::Vertex, kParticleVertexShader);
+    particleProg_->addShaderFromSourceCode(QOpenGLShader::Fragment, kParticleFragmentShader);
+    particleProg_->bindAttributeLocation("aPos", 0);
+    particleProg_->bindAttributeLocation("aUV", 1);
+    particleProg_->bindAttributeLocation("aColor", 2);
+    particleProg_->bindAttributeLocation("aShape", 3);
+    if (!particleProg_->link()) {   // 파티클만 안 그린다
+        shaderLog_ += QString::fromUtf8("\n파티클 셰이더를 만들 수 없습니다\n") + particleProg_->log();
+        fprintf(stderr, "%s\n", particleProg_->log().toUtf8().constData());
+        particleProg_.reset();
+    }
     buffersDirty_ = !items_.empty();
 }
 
@@ -2521,9 +2569,73 @@ void ModelViewer::paintScene() {
         drawSensorCameraFrustum();
         glEnable(GL_DEPTH_TEST);
     }
+    if (particles_ && particles_->Count() > 0 && particleProg_) {   // 파티클: 물체 다음에 (깊이는 보되 쓰지 않는다)
+        prog_->release();
+        drawParticles(proj, view);
+        prog_->bind();
+    }
     if (showFrame_ && HasSelection()) drawSelectionFrame(proj, view);
     prog_->release();
     paintSunOverlay(proj, view);
+}
+
+// 파티클을 카메라를 보는 사각형으로 그린다. 반투명(연기·먼지)을 먼저, 더해서 빛나는 것(불꽃)을 나중에.
+//   사각형은 카메라 공간에서 만든다: 움직이는 것(stretch > 0)은 화면에 비친 속도 방향으로 늘이고 뒤로 꼬리를 끈다
+void ModelViewer::drawParticles(const QMatrix4x4& proj, const QMatrix4x4& view) {
+    const simul::sim::Particles& ps = *particles_;
+    simul::Array<float> pos, uv, col, shp;
+    for (int pass = 0; pass < 2; pass++) {
+        pos.clear(); uv.clear(); col.clear(); shp.clear();
+        for (int i = 0; i < ps.Count(); i++) {
+            const simul::sim::Particle& p = ps.At(i);
+            if (p.blend != pass) continue;
+            float c[4];
+            simul::sim::Particles::ColorOf(p, c);
+            if (c[3] <= 0.003f) continue;
+            const QVector3D e = view.map(QVector3D(p.x, p.y, p.z));
+            if (e.z() > -0.05f) continue;   // 카메라 뒤
+            const float h = simul::sim::Particles::SizeOf(p) * 0.5f;
+            float ax = simul::Cos(p.rot), ay = simul::Sin(p.rot), la = h, lb = h, back = 0;
+            if (p.stretch > 0) {
+                const QVector3D v = view.mapVector(QVector3D(p.vx, p.vy, p.vz));
+                const float n = simul::Sqrt(v.x() * v.x() + v.y() * v.y());
+                if (n > 1e-4f) {
+                    const float len = simul::Sqrt(v.x() * v.x() + v.y() * v.y() + v.z() * v.z()) * p.stretch;
+                    ax = v.x() / n; ay = v.y() / n;
+                    la = h + len * 0.5f; back = len * 0.5f;
+                }
+            }
+            const float bx = -ay, by = ax;
+            const float cx = e.x() - ax * back, cy = e.y() - ay * back, cz = e.z();
+            const float cu[6] = {-1, 1, 1, -1, 1, -1}, cv[6] = {-1, -1, 1, -1, 1, 1};
+            for (int k = 0; k < 6; k++) {
+                pos.push_back(cx + ax * la * cu[k] + bx * lb * cv[k]);
+                pos.push_back(cy + ay * la * cu[k] + by * lb * cv[k]);
+                pos.push_back(cz);
+                uv.push_back(cu[k]); uv.push_back(cv[k]);
+                for (int j = 0; j < 4; j++) col.push_back(c[j]);
+                shp.push_back(static_cast<float>(p.shape));
+            }
+        }
+        if (pos.empty()) continue;
+        particleProg_->bind();
+        particleProg_->setUniformValue("uProj", proj);
+        glDepthMask(GL_FALSE);
+        glEnable(GL_BLEND);
+        if (pass == 1) glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);   // 앞에서 묶인 VBO 가 남아 있으면 아래 배열 주소를 그 버퍼 안의 위치로 읽는다
+        for (int a = 0; a < 4; a++) particleProg_->enableAttributeArray(a);
+        particleProg_->setAttributeArray(0, GL_FLOAT, pos.data(), 3);
+        particleProg_->setAttributeArray(1, GL_FLOAT, uv.data(), 2);
+        particleProg_->setAttributeArray(2, GL_FLOAT, col.data(), 4);
+        particleProg_->setAttributeArray(3, GL_FLOAT, shp.data(), 1);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(pos.size() / 3));
+        for (int a = 0; a < 4; a++) particleProg_->disableAttributeArray(a);
+        particleProg_->release();
+    }
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_TRUE);
 }
 
 // 선택한 것의 좌표계. 다른 물체에 가려지지 않게 깊이 버퍼를 지우고 그리며, 화면에서 보이는 크기가 일정하도록 거리에 비례해 키운다.

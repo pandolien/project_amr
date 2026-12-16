@@ -301,6 +301,7 @@ bool PlayerWorld::Jump(int id) {
     if (p->cls >= 0 && p->act != kActNone) return false;                                   // game2: 공격·대시·기술 중에는 못 뛴다
     p->jumpV = kJumpSpeed();
     p->airT = 0; p->landT = 0;
+    if (p->cls >= 0) emitFx(Particles::kLandDust, p->id, p->x, p->y, p->z + 0.05, 0, 0, 0);
     return true;
 }
 
@@ -474,17 +475,29 @@ bool PlayerWorld::Strike(Player* a, double reach, double cosCone, int damage) {
     return hitPlayer(a, best, damage);
 }
 
+void PlayerWorld::emitFx(int kind, int who, double x, double y, double z, double dx, double dy, double dz) {
+    if (fx_.size() >= 512) return;   // 화면 쪽이 안 읽으면 더 쌓지 않는다
+    FxEvent e;
+    e.kind = kind; e.who = who; e.x = x; e.y = y; e.z = z; e.dx = dx; e.dy = dy; e.dz = dz;
+    fx_.push_back(e);
+}
+
 bool PlayerWorld::hitPlayer(Player* a, Player* t, int damage) {
     if (!t || t->dead || invulnerable(*t)) return false;
     double d = damage;
     const double tfx = sin(t->yaw), tfy = -cos(t->yaw);
+    double hx = -tfx, hy = -tfy;   // 맞은 쪽으로 튀는 방향 (때린 사람 -> 맞은 사람)
+    bool blocked = false;
     if (a) {
         const double vx = t->x - a->x, vy = t->y - a->y, n = sqrt(vx * vx + vy * vy);
         if (n > 1e-6) {
+            hx = vx / n; hy = vy / n;
             if (a->cls == 0 && (tfx * vx + tfy * vy) / n > 0.5) d *= 2.0;        // 뒤치기: 상대 등 뒤에서 때리면 2 배 (암살자)
-            if (t->blockT > 0 && (tfx * -vx + tfy * -vy) / n > 0.3) d *= 0.3;    // 방패 막기: 앞쪽에서 온 피해 -70%
+            if (t->blockT > 0 && (tfx * -vx + tfy * -vy) / n > 0.3) { d *= 0.3; blocked = true; }   // 방패 막기: 앞쪽에서 온 피해 -70%
         }
     }
+    if (blocked) emitFx(Particles::kBlockSpark, t->id, t->x - hx * 0.45, t->y - hy * 0.45, t->z + 1.25, -hx, -hy, 0.3);   // 방패 앞에서 불꽃이 되튄다
+    else emitFx(Particles::kHitSpark, t->id, t->x - hx * 0.15, t->y - hy * 0.15, t->z + 1.15, hx, hy, 0.2);
     t->stealth = 0;   // 맞으면 은신이 풀린다
     damagePlayer(t, static_cast<int>(d + 0.5));
     return true;
@@ -954,6 +967,7 @@ bool PlayerWorld::Act(int id, int act) {
     p->actHit = s.hitAt < 0;
     if (k == kActDodge || k == kActRoll) p->actCd = s.len + 0.35;
     if (s.hitAt >= 0) p->atkId++;
+    if (k == kActRoll || k == kActDash || (k == kActSkill3 && p->cls == 2)) emitFx(Particles::kDust, p->id, p->x, p->y, p->z + 0.05, -dx, -dy, 0);   // 박차고 나가는 발밑 먼지
     return true;
 }
 
@@ -988,9 +1002,11 @@ void PlayerWorld::doSkill(Player& p, size_t i, int slot) {
     Missile m;
     m.x = p.x + ax * 0.5; m.y = p.y + ay * 0.5; m.z = p.z + 1.3; m.owner = p.id;
     if (p.cls == 0) {
-        if (slot == 0) { p.stealth = 5.0; return; }   // 은신 5 초
+        if (slot == 0) { p.stealth = 5.0; emitFx(Particles::kSmoke, p.id, p.x, p.y, p.z + 0.9, 0, 0, 1); return; }   // 은신 5 초 (연기 속으로 사라진다)
         if (slot == 1) {   // 그림자 도약: 앞으로 8 m (조금씩 옮겨 벽·나무에서 멈춘다)
+            emitFx(Particles::kSmoke, p.id, p.x, p.y, p.z + 0.9, 0, 0, 1);
             for (int k = 0; k < 16; k++) moveBy(i, fx * 0.5, fy * 0.5);
+            emitFx(Particles::kSmoke, p.id, players_[i].x, players_[i].y, players_[i].z + 0.9, 0, 0, 1);
             return;
         }
         m.vx = ax * 28; m.vy = ay * 28; m.left = 20; m.kind = 0; m.damage = 6;   // 투척 단검
@@ -1000,6 +1016,7 @@ void PlayerWorld::doSkill(Player& p, size_t i, int slot) {
     if (p.cls == 1) {
         if (slot == 0) {   // 밀쳐내기: 앞 4 m 넓게, 맞은 사람을 3 m 밀어내고 0.5 초 비틀
             const ActSpec& s = SpecOf(1, kActSkill1);
+            emitFx(Particles::kShock, p.id, p.x + ax * 0.8, p.y + ay * 0.8, p.z + 0.25, ax, ay, 0);
             for (size_t k = 0; k < players_.size(); k++) {
                 Player& t = players_[k];
                 if (t.id == p.id || t.dead || fabs(t.z - p.z) > 1.5) continue;
@@ -1023,6 +1040,7 @@ void PlayerWorld::doSkill(Player& p, size_t i, int slot) {
         Trap t;
         t.x = p.x + ax * 0.7; t.y = p.y + ay * 0.7; t.z = p.z; t.arm = 0.5; t.owner = p.id;
         traps_.push_back(t);
+        emitFx(Particles::kDust, p.id, t.x, t.y, t.z + 0.05, -ax, -ay, 0);
         return;
     }
     m.vx = ax * 40; m.vy = ay * 40; m.left = 15; m.kind = 3; m.damage = 6;   // 뒤로 뛰며 쏘는 석궁 한 발
@@ -1048,7 +1066,7 @@ void PlayerWorld::stepSkills(double dt) {
         Player* owner = Find(s.owner);
         for (int k = 0; k < n && !gone; k++) {
             s.x += s.vx * dt / n; s.y += s.vy * dt / n; s.left -= dist / n;
-            if (s.left <= 0 || !rayFree(s.x, s.y, s.z - 1.3)) { gone = true; break; }
+            if (s.left <= 0 || !rayFree(s.x, s.y, s.z - 1.3)) { if (s.left > 0) emitFx(Particles::kImpact, s.owner, s.x, s.y, s.z, -s.vx / (sp + 1e-9), -s.vy / (sp + 1e-9), 0.3); gone = true; break; }
             for (size_t j = 0; j < players_.size(); j++) {
                 Player& t = players_[j];
                 if (t.id == s.owner || t.dead || fabs((t.z + 0.9) - s.z) > 1.2) continue;
@@ -1075,6 +1093,7 @@ void PlayerWorld::stepSkills(double dt) {
             if (q.id == t.owner || q.dead || fabs(q.z - t.z) > 1.0) continue;
             const double dx = q.x - t.x, dy = q.y - t.y;
             if (dx * dx + dy * dy > 0.8 * 0.8) continue;
+            emitFx(Particles::kTrapSnap, t.owner, t.x, t.y, t.z + 0.1, 0, 0, 1);
             hitPlayer(Find(t.owner), &q, 5);
             if (q.stun < 2.0) q.stun = 2.0;
             q.act = kActNone;
@@ -1186,7 +1205,7 @@ void PlayerWorld::Step(double dt) {
             p.jumpV -= kGravity() * dt;
             p.jumpH += p.jumpV * dt;
             p.airT += dt;
-            if (p.jumpH <= 0) { p.jumpH = 0; p.jumpV = 0; p.airT = 0; p.landT = kLandTime(); }   // 내려앉으면 잠깐 무릎을 굽혀 받는다
+            if (p.jumpH <= 0) { p.jumpH = 0; p.jumpV = 0; p.airT = 0; p.landT = kLandTime(); if (p.cls >= 0) emitFx(Particles::kLandDust, p.id, p.x, p.y, SurfaceAt(p.x, p.y, p.z) + 0.05, 0, 0, 0); }   // 내려앉으면 잠깐 무릎을 굽혀 받는다
         } else if (p.landT > 0) {
             p.landT = p.landT > dt ? p.landT - dt : 0;
         }

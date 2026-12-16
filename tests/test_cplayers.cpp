@@ -466,6 +466,27 @@ void testGame2() {
     check(b->hp < hb, "12 m 앞의 사람을 맞힌다");
 }
 
+// 파티클: 뿌리면 개수만큼 생기고, 수명이 지나면 사라지고, 바닥 아래로 안 내려간다
+void testParticles() {
+    Particles ps;
+    ParticleDesc d = Particles::Preset(Particles::kHitSpark, 0);
+    ps.Burst(d, 0, 0, 1, 1, 0, 0, 0);
+    check(ps.Count() == d.count, "뿌린 만큼 생긴다");
+    for (int i = 0; i < 10; i++) ps.Step(0.02f);
+    bool above = true;
+    for (int i = 0; i < ps.Count(); i++) above = above && ps.At(i).z >= 0.0f;
+    check(above, "바닥(0) 아래로 내려가지 않는다");
+    for (int i = 0; i < 100; i++) ps.Step(0.02f);
+    check(ps.Count() == 0, "수명이 지나면 사라진다");
+    ps.Emit(Particles::kSmoke, 0, 0, 1, 0, 0, 1, 0);
+    check(ps.Count() == Particles::Preset(Particles::kSmoke, 0).count + Particles::Preset(Particles::kSmoke, 1).count, "이름 붙은 효과는 두 겹");
+    float c[4];
+    Particles::ColorOf(ps.At(0), c);
+    check(c[3] >= 0.0f && c[3] <= 1.0f && Particles::SizeOf(ps.At(0)) > 0, "색·크기");
+    ps.SetMax(5); ps.Clear(); ps.Emit(Particles::kSmoke, 0, 0, 1, 0, 0, 1, 0);
+    check(ps.Count() == 5, "최대 개수에서 멈춘다");
+}
+
 // game2 기술: 재사용 대기, 투척 단검 느려짐, 덫 묶임, 방패 막기, 은신
 void testGame2Skills() {
     PlayerWorld w;
@@ -483,6 +504,12 @@ void testGame2Skills() {
     check(!w.Act(1, PlayerWorld::kActSkill3), "동작 중엔 다시 못 씀");
     for (int i = 0; i < 20; i++) w.Step(0.05);
     check(b->hp < 100 && b->slowT > 0, "8 m 앞 사람이 맞고 느려진다");
+    {
+        bool spark = false;
+        for (int i = 0; i < w.FxCount(); i++) spark = spark || w.FxAt(i).kind == Particles::kHitSpark;
+        check(spark, "맞으면 불꽃 효과를 낼 일이 쌓인다");
+        w.ClearFx();
+    }
     check(a->skillCd[2] > 0 && !w.Act(1, PlayerWorld::kActSkill3), "재사용 대기 중에는 못 쓴다");
     // 은신 (암살자 E): 평타하면 풀린다
     check(w.Act(1, PlayerWorld::kActSkill1), "은신");
@@ -528,6 +555,7 @@ void testGame2Skills() {
 
 int main() {
     testWalk();
+    testParticles();
     testGame2Skills();
     testBlocked();
     testGround();
