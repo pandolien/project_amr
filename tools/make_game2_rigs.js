@@ -1055,6 +1055,9 @@ function spearmanClips(S) {
   //   (방패가 왼 아래팔 바깥에 붙어 있어 자세 값으로 직접 잡는다: 위팔을 앞으로 들고 아래팔을 세워 방패면이 앞을 보게)
   //   방패 막기 자세는 풀어서 찾는다: 방패 가운데가 왼가슴 앞 (가슴 기준), 방패면이 앞을 보고, 팔꿈치는 방패보다 아래
   const blk = shieldGuard(S, process.env.BLK_T ? JSON.parse(process.env.BLK_T) : [0.12, 0.38, 0.02]);
+  //   동작 보기용 한 번 막기 (들었다 2 초 버티고 내림). 게임은 위의 팔 층 HoldL_Block 을 쓴다
+  { const st = { LArm: S.LArm, LFore: S.LFore, LHand: S.LHand || [0, 0, 0] }, sp = S.spine || [0, 0, 0], lean = { spine: [sp[0] + 6, sp[1], sp[2]] };
+    c.Skill_Block = { len: 2.5, interp: 'spline', keys: [[0, st], [0.2, { ...blk, ...lean }], [1.2, { ...blk, ...lean, LArm: [blk.LArm[0] + 2, blk.LArm[1], blk.LArm[2]] }], [2.2, { ...blk, ...lean }], [2.5, st]] }; }
   c.HoldL_Block = { len: 2.0, loop: true, interp: 'spline', keys: [[0, blk], [1.0, { ...blk, LArm: [blk.LArm[0] + 2, blk.LArm[1], blk.LArm[2]] }], [2.0, blk]] };
   // ---- 양손잡기 (G 키): 오른손은 창대 뒤쪽을 허리에, 왼손은 0.45 m 앞을 쥔다. 방패는 왼 아래팔에 그대로
   //   서기·걷기·뛰기는 팔 층(Hold2_Spear2H)으로 두 팔만 이 자세로 덮고, 공격은 따로 만든 _2H 동작을 쓴다
@@ -1127,7 +1130,7 @@ function archerClips(S) {
     lhand: [[0, [-0.3, 0.12, 0.9]], [0.12, [0.08, 0.32, 1.28]], [0.3, [0.08, 0.3, 1.3]], [0.45, [-0.3, 0.12, 0.9]]], lpole: [[0, [-0.6, -0.4, -0.6]]] });
   return c;
 }
-const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'DashF', 'DashB', 'DashL', 'DashR', 'DashAttack', 'HeavyAttack', 'Attack_2H', 'DashAttack_2H', 'HeavyAttack_2H', 'Skill_Stealth', 'Skill_Blink', 'Skill_Throw', 'Skill_Push', 'Skill_Javelin', 'Skill_Mark', 'Skill_Trap', 'Skill_BackShot', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack', 'Hold2_Spear2H', 'HoldL_Block'];
+const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'DashF', 'DashB', 'DashL', 'DashR', 'DashAttack', 'HeavyAttack', 'Attack_2H', 'DashAttack_2H', 'HeavyAttack_2H', 'Skill_Stealth', 'Skill_Blink', 'Skill_Throw', 'Skill_Push', 'Skill_Block', 'Skill_Javelin', 'Skill_Mark', 'Skill_Trap', 'Skill_BackShot', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack', 'Hold2_Spear2H', 'HoldL_Block'];
 const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n])).filter((n) => clips[n]);
 
 // ---------------------------------------------------------------- 발 고정 (기구학): 공격·서기·회피 동작을 깔끔하게
