@@ -879,16 +879,25 @@ function dashClip(S, dir, extra) {   // extra: 손 궤적 등 덧붙일 것 (뒤
   const base = { L: [-0.13, 0.02, 0, 8], R: [0.13, -0.02, 0, -8] };
   const at = (f, d, lift) => [f[0] + u[0] * d, f[1] + u[1] * d, 0, f[3], lift || 0];
   const lead = { F: 'L', B: 'R', L: 'L', R: 'R' }[dir], trail = lead === 'L' ? 'R' : 'L', ahead = dir === 'B' ? 0.18 : 0.3;
+  // 한 번 박차고 낮게 뛰는 걸음 (두 발이 몸과 같이 간다: 다리가 벌어지지 않게).
+  //   0~0.06 뒷발로 박참 → 앞발이 먼저 떠서 0.28 에 착지 → 뒷발은 0.34 에 따라 붙는다. 땅 위 발 자리 = 몸이 간 거리 + 앞뒤 간격
   const feet = {};
-  feet[lead] = [[0, at(base[lead], 0)], [0.03, at(base[lead], 0)], [0.22, at(base[lead], Dd(0.22) + ahead, 0.1)], [0.34, at(base[lead], Dd(0.22) + ahead)], [0.44, at(base[lead], dist, 0.03)], [0.45, at(base[lead], dist)]];
-  feet[trail] = [[0, at(base[trail], 0)], [0.07, at(base[trail], Dd(0.07))], [0.34, at(base[trail], dist, 0.12)], [0.45, at(base[trail], dist)]];
+  const T = [0, 0.03, 0.06, 0.1, 0.14, 0.18, 0.22, 0.26, 0.28, 0.31, 0.34, 0.45];
+  const hop = (b, t0, t1, gap0, gap1, h) => T.map((t) => {
+    if (t <= t0) return [t, at(b, 0)];
+    if (t >= t1) return [t, at(b, dist + gap1)];
+    const v = (t - t0) / (t1 - t0);
+    return [t, at(b, Dd(t) + gap0 + (gap1 - gap0) * v, h * Math.sin(Math.PI * v))];
+  });
+  feet[lead] = hop(base[lead], 0.04, 0.28, 0.0, ahead * 0.5, 0.11);
+  feet[trail] = hop(base[trail], 0.07, 0.34, -0.05, 0, 0.14);
   const lean = { F: -20, B: -7, L: -6, R: -6 }[dir], roll = { F: 0, B: 0, L: -9, R: 9 }[dir];
-  const swing = { F: -28, B: 18, L: 0, R: 0 }[dir], out = { F: 0, B: 0, L: 14, R: 14 }[dir];
+  const swing = { F: -28, B: 18, L: 0, R: 0 }[dir], out = { F: 0, B: 0, L: 14, R: 14 }[dir], wk = S.levelR ? 0.2 : 1, lk = S.levelR ? 1.0 : 0;   // 창·석궁 든 팔은 조금만 흔들고, 몸을 숙인 만큼 들어 무기를 수평으로
   return strikeClip(S, { len: 0.45, dist, move: M, dir: u, noArms: true, feet,
-    drop: [[0, 0], [0.06, -0.05], [0.2, -0.1], [0.36, -0.07], [0.45, 0]], lean: [[0, 0], [0.1, lean], [0.3, lean * 0.7], [0.45, 0]],
+    drop: [[0, 0], [0.05, -0.08], [0.15, 0.04], [0.24, 0.02], [0.3, -0.06], [0.36, -0.1], [0.45, 0]], lean: [[0, 0], [0.08, lean], [0.28, lean * 0.6], [0.36, lean * 0.3], [0.45, 0]],
     roll: [[0, 0], [0.1, roll], [0.3, roll * 0.6], [0.45, 0]], shift: [[0, [0, 0, 0]], [0.45, [0, 0, 0]]],
     yaw: [[0, 0], [0.45, 0]], twist: [[0, 0], [0.15, dir === 'L' ? 6 : dir === 'R' ? -6 : 0], [0.45, 0]],
-    armR: [[0, [0, 0, 0]], [0.14, [swing, -out, 0]], [0.32, [swing * 0.5, -out * 0.6, 0]], [0.45, [0, 0, 0]]],
+    armR: [[0, [0, 0, 0]], [0.08, [swing * 0.6 * wk - lk * lean, -out * wk * 0.5, 0]], [0.14, [swing * wk - lk * lean, -out * wk, 0]], [0.28, [swing * 0.6 * wk - lk * lean * 0.6, -out * 0.6 * wk, 0]], [0.36, [-lk * lean * 0.3, 0, 0]], [0.45, [0, 0, 0]]],
     armL: [[0, [0, 0, 0]], [0.14, [swing * 0.8, out, 0]], [0.32, [swing * 0.4, out * 0.6, 0]], [0.45, [0, 0, 0]]], ...(extra || {}) });
 }
 // ---- 점프 (Space): 게임이 몸 전체를 띄우므로(0.9 m, 약 1 초) 동작은 제자리에서 다리를 접고 펴는 것만 한다.

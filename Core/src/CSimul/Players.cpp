@@ -296,10 +296,20 @@ PlayerWorld::FighterPose PlayerWorld::PoseOf(int weapon, double swingLeft) {
     return f;
 }
 
+// 공격(평타·강공격·대시 공격)의 판정이 지나고 끝 30% 에 들어섰나: 이때는 대시·점프로 끊을 수 있다
+bool PlayerWorld::recoverable(const Player& p) const {
+    if (p.act != kActAttack && p.act != kActHeavy && p.act != kActDash) return false;
+    const ActSpec& s = SpecOf(p.cls, p.act);
+    return p.actHit && p.actT >= p.actLen * 0.7 && p.actT >= s.hitAt + 0.05;
+}
+
 bool PlayerWorld::Jump(int id) {
     Player* p = Find(id);
     if (!p || p->dead || p->stun > 0 || p->jumpH > 0 || p->jumpV > 0) return false;   // 공중에서는 다시 못 뛴다
-    if (p->cls >= 0 && p->act != kActNone) return false;                                   // game2: 공격·대시·기술 중에는 못 뛴다
+    if (p->cls >= 0 && p->act != kActNone) {   // game2: 대시 끝무렵이나 공격이 끝나 가면 점프로 끊는다. 그 밖의 동작 중에는 못 뛴다
+        if (!(p->act == kActRoll && p->actT >= p->actLen * 0.6) && !recoverable(*p)) return false;
+        p->act = kActNone;
+    }
     p->jumpV = kJumpSpeed();
     p->airT = 0; p->landT = 0;
     if (p->cls >= 0) emitFx(Particles::kLandDust, p->id, p->x, p->y, p->z + 0.05, 0, 0, 0);
@@ -914,7 +924,8 @@ bool PlayerWorld::invulnerable(const Player& p) const {
 
 bool PlayerWorld::Act(int id, int act) {
     Player* p = Find(id);
-    if (p && (p->jumpH > 0 || p->jumpV > 0)) return false;   // 공중에서는 공격·대시·기술을 못 한다 (공중 동작은 아직 없다)
+    const bool airborne = p && (p->jumpH > 0 || p->jumpV > 0);
+    if (airborne && act != kActAttack && act != kActHeavy) return false;   // 공중에서는 평타·강공격만 (다리는 점프, 상체는 공격). 대시·기술은 땅에서
     if (!p || p->dead || p->stun > 0 || p->cls < 0 || act < kActAttack || (act > kActRoll && act < kActSkill1) || act > kActSkill3) return false;
     if (act >= kActSkill1) {   // 기술: 다시 쓰기 시간이 남았으면 못 쓴다. 다른 동작 중에도 못 쓴다
         const int slot = act - kActSkill1;
@@ -930,7 +941,9 @@ bool PlayerWorld::Act(int id, int act) {
         if (p->act == kActRoll && p->actT >= p->actLen * 0.6) p->act = kActNone;                  // 대시 끝무렵에 치면 대시를 끊고 바로 평타
         else if (p->act == kActAttack && p->actT >= p->actLen * 0.55) chain = true;               // 평타 이어 치기 (암살자 1타 -> 2타)
         else if (p->act != kActNone) return false;
-        else if (p->run && p->fwd > 0) k = kActDash;                                              // 달리면서 치면 대시 공격
+        else if (p->run && p->fwd > 0 && !airborne) k = kActDash;                                 // 달리면서 치면 대시 공격
+    } else if (k == kActRoll && p->act != kActNone && recoverable(*p)) {
+        p->act = kActNone;                                                                        // 공격이 끝나 가면 대시로 끊고 빠진다
     } else if (p->act != kActNone) {
         return false;
     }
@@ -958,6 +971,7 @@ bool PlayerWorld::Act(int id, int act) {
         if (fabs(af) >= fabs(ar)) { p->combo = af >= 0 ? 0 : 1; dist *= af >= 0 ? 1.0 : 0.7; }
         else { p->combo = ar > 0 ? 3 : 2; dist *= 0.85; }
     }
+    if (airborne) dist = 0;   // 공중 공격은 미끄러지지 않는다 (뛰던 속도로 날아간다)
     p->act = k;
     p->actId++;
     p->actT = 0;
@@ -1174,7 +1188,8 @@ void PlayerWorld::Step(double dt) {
         if (p.actCd > 0) p.actCd -= dt;
         if (p.act != kActNone && p.cls >= 0) {   // game2 동작 중: 입력 대신 동작이 몸을 옮긴다
             if (p.act == kActRollAttack) p.yaw = p.actYaw;   // (대시는 몸 방향을 그대로 둔다: 뒤·옆 대시)
-            p.mvx = p.mvy = 0;
+            if (p.jumpH > 0 || p.jumpV > 0) moveBy(i, p.mvx * dt, p.mvy * dt);   // 공중 공격: 뛰던 속도 그대로 날아간다
+            else p.mvx = p.mvy = 0;
             stepAct(p, i, dt);
         } else if (p.cls >= 0) {   // game2: 입력 속도로 서서히 다가간다 (출발 약 0.15 초, 멈춤 약 0.1 초)
             double wx = 0, wy = 0;
@@ -1436,6 +1451,24 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
         for (size_t i = 0; i < pu.clips.size(); i++) { if (pu.clips[i].name == n0) c0 = &pu.clips[i]; if (pu.clips[i].name == n1) c1 = &pu.clips[i]; }
         if (c0 && c1) { clip = c0; clip2 = c1; }
     }
+    // 동작(공격·대시·착지)이 끝나고 걷기·뛰기로 넘어갈 때: 걸음 위상을 지금 발 자리와 가장 비슷한 곳에서 시작한다 (발이 휙 바뀌지 않게)
+    const bool loco = game2 && !acting && !air && !landing && !p->dead && speed >= 0.4;
+    if (loco && p->wasActing && p->poseOut.size() == static_cast<size_t>(pu.parts) * 7 && pu.parts >= 20) {
+        static const int kLegParts[4] = {14, 17, 13, 16};   // 발목, 무릎 (왼·오른)
+        double bestT = p->animT, bestD = 1e30;
+        for (int s = 0; s < 32; s++) {
+            const double t = clip->length * s / 32.0;
+            double d = 0, o[7];
+            for (int j = 0; j < 4; j++) {
+                puppetPose(pu, *clip, t, true, kLegParts[j], o);
+                const double* q = &p->poseOut[static_cast<size_t>(kLegParts[j]) * 7];
+                d += (o[0] - q[0]) * (o[0] - q[0]) + (o[1] - q[1]) * (o[1] - q[1]) + (o[2] - q[2]) * (o[2] - q[2]);
+            }
+            if (d < bestD) { bestD = d; bestT = t; }
+        }
+        p->animT = bestT;
+    }
+    p->wasActing = game2 && (acting || air || landing);
     p->animT += (!clip2 && vf < -0.2 && speed >= 0.4 ? -dt : dt);   // (뒤 걸음 동작이 없으면) 뒤로 걸을 때는 거꾸로 재생
     // game2 인형은 앞이 GLB -Z (엔진 +Y) 로 만들어져 있어 반 바퀴 돌린다
     dhQuat base = dhQuat::FromAxisAngle(static_cast<float>(p->yaw + (game2 ? 3.14159265358979 : 0.0)), dhVector(0, 0, 1));
@@ -1471,6 +1504,18 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
         else if (air) puppetPose(pu, *clip, p->airT, false, k, &pose[static_cast<size_t>(k) * 7]);
         else if (landing) puppetPose(pu, *clip, PlayerWorld::kLandTime() - p->landT, false, k, &pose[static_cast<size_t>(k) * 7]);
         else puppetPose(pu, *clip, p->animT, true, k, &pose[static_cast<size_t>(k) * 7]);
+    }
+    // 공중 공격: 상체는 공격 동작, 다리(허벅지~발가락)는 점프 동작 (blendPose 가 골반 기준으로 다리를 붙인다)
+    if (acting && !p->dead && (p->jumpH > 0 || p->jumpV > 0) && pu.parts >= 20 && !pu.parent.empty()) {
+        const PuppetClip* jc = NULL;
+        for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == "JumpAir") jc = &pu.clips[i];
+        if (jc) {
+            Array<double> jp(static_cast<size_t>(pu.parts) * 7);
+            Array<bool> legs(static_cast<size_t>(pu.parts), false);
+            for (int k = 12; k < 20; k++) legs[static_cast<size_t>(k)] = true;
+            for (int k = 0; k < pu.parts; k++) puppetPose(pu, *jc, p->airT, false, k, &jp[static_cast<size_t>(k) * 7]);
+            blendPose(pu, &pose[0], &jp[0], 1.0, &legs[0]);
+        }
     }
     if (clip2 && mix > 1e-3) {   // 두 방향 동작을 섞는다
         Array<double> pose2(static_cast<size_t>(pu.parts) * 7);

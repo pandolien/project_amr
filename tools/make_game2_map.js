@@ -1,11 +1,11 @@
-// game2 맵을 만든다: 900 x 900 m, 3 x 3 = 9구역 (기획서 4부 맵 v4 기준). 간결한 첫 판: 지형 높이·색, 성터·해자·다리, 간단한 랜드마크만.
+// game2 맵을 만든다: 기획 좌표 900 x 900 m 로 그리고 내보낼 때 가로·세로를 SIZE / 900 배로 줄인다 (지금 600 x 600 m, 높이는 그대로), 3 x 3 = 9구역 (기획서 4부 맵 v4 기준). 간결한 첫 판: 지형 높이·색, 성터·해자·다리, 간단한 랜드마크만.
 //   node tools/make_game2_map.js [출력 폴더]   (기본: Data/Object/game2)
 // 만드는 것
 //   game2_map.glb   지도 모델 (노드: Terrain, Water, Castle, Bridges, Trees, Houses, Landmarks, Starts)
 //   ground.txt      땅 높이 표 (5 m 칸). 물(해자, 강, 늪 웅덩이)은 낮아서 걸을 수 없다
 //   obstacles.txt   나무·집 같은 원 장애물 (x y 반지름)
 //   zones.txt       구역 이름과 범위 (게임 규칙에서 쓸 자리)
-// 좌표는 엔진 좌표(Z-up, m), 맵 가운데(성터)가 원점. GLB 에는 three.js 좌표(x, z, -y)로 적는다 (make_factory_map.js 와 같은 방식).
+// 좌표는 엔진 좌표(Z-up, m), 맵 가운데(성터)가 원점. 아래 식은 모두 기획 좌표(900 m)이고, 파일에 적을 때만 K 배 한다 (GAME2_MAP_SIZE=900 이면 원래 크기). GLB 에는 three.js 좌표(x, z, -y)로 적는다 (make_factory_map.js 와 같은 방식).
 // 구역(열 c, 행 r, 행 0 = 남쪽):  (0,2) 설원 마을  (1,2) 불의 화산  (2,2) 수도원 평원
 //                                 (0,1) 안개 늪    (1,1) 잿빛 성터  (2,1) 버려진 광산
 //                                 (0,0) 사냥꾼 숲  (1,0) 모래 협곡  (2,0) 강변 어촌
@@ -17,8 +17,12 @@ fs.mkdirSync(outDir, { recursive: true });
 
 // ---------------------------------------------------------------- 도형 (make_factory_map.js 와 같다)
 const lin = (c) => { const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return [f((c >> 16) & 255), f((c >> 8) & 255), f(c & 255)]; };
+// 맵 크기: 900 m 는 걷기·뛰기로 너무 넓어 600 m 로 줄였다 (2026-12-16 사용자). 집·성벽 같은 것도 가로로 같이 줄어든다 (맵은 나중에 다시 그린다)
+const SIZE = Number(process.env.GAME2_MAP_SIZE || 600), K = SIZE / 900;
+const sc = (q) => [q[0] * K, q[1] * K, q[2]];
 function Mesh() { this.p = []; this.n = []; this.c = []; }
 Mesh.prototype.tri = function (a, b, c, col) {
+  a = sc(a); b = sc(b); c = sc(c);
   const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
   let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
   const l = Math.hypot(n[0], n[1], n[2]) || 1; n = n.map((x) => x / l);
@@ -245,16 +249,16 @@ function writeGlb(file, nodeMap) {
 const names = writeGlb(path.join(outDir, 'game2_map.glb'), nodes);
 {
   const GC = 5, n = S / GC + 1;
-  let t = '# 땅 높이 표 (엔진 좌표, Z-up, m). tools/make_game2_map.js 가 만든다. 맵 900 x 900 m, 가운데(성터)가 원점. 0 보다 낮은 곳은 물(걸을 수 없음)\n';
-  t += 'size ' + n + ' ' + n + '\norigin ' + (-H2) + ' ' + (-H2) + '\ncell ' + GC + '\n';
+  let t = '# 땅 높이 표 (엔진 좌표, Z-up, m). tools/make_game2_map.js 가 만든다. 맵 ' + SIZE + ' x ' + SIZE + ' m, 가운데(성터)가 원점. 0 보다 낮은 곳은 물(걸을 수 없음)\n';
+  t += 'size ' + n + ' ' + n + '\norigin ' + (-H2 * K) + ' ' + (-H2 * K) + '\ncell ' + (GC * K) + '\n';
   for (let r = 0; r < n; r++) { const row = []; for (let c = 0; c < n; c++) row.push(heightAt(-H2 + c * GC, -H2 + r * GC).toFixed(2)); t += row.join(' ') + '\n'; }
   fs.writeFileSync(path.join(outDir, 'ground.txt'), t);
 }
-fs.writeFileSync(path.join(outDir, 'obstacles.txt'), '# 원 장애물: x y 반지름 (엔진 좌표, m). tools/make_game2_map.js 가 만든다\n' + obstacles.map((o) => o.map((v) => v.toFixed(2)).join(' ')).join('\n') + '\n');
+fs.writeFileSync(path.join(outDir, 'obstacles.txt'), '# 원 장애물: x y 반지름 (엔진 좌표, m). tools/make_game2_map.js 가 만든다\n' + obstacles.map((o) => o.map((v) => (v * K).toFixed(2)).join(' ')).join('\n') + '\n');
 {
-  let t = '# 구역: 번호 이름 열 행 가운데x 가운데y (3x3, 구역 하나 약 300 m, 경계는 구불구불). 출발: start 이름 x y\n';
-  ZONES.forEach((z, i) => { const [cx, cy] = zoneCenter(z[1], z[2]); t += 'zone ' + i + ' ' + z[0].replace(/ /g, '_') + ' ' + z[1] + ' ' + z[2] + ' ' + cx + ' ' + cy + '\n'; });
-  STARTS.forEach(([n, x, y]) => { t += 'start ' + n + ' ' + x + ' ' + y + '\n'; });
+  let t = '# 맵 ' + SIZE + ' m\n# 구역: 번호 이름 열 행 가운데x 가운데y (3x3, 구역 하나 약 ' + Math.round(SIZE / 3) + ' m, 경계는 구불구불). 출발: start 이름 x y\n';
+  ZONES.forEach((z, i) => { const [cx, cy] = zoneCenter(z[1], z[2]); t += 'zone ' + i + ' ' + z[0].replace(/ /g, '_') + ' ' + z[1] + ' ' + z[2] + ' ' + +(cx * K).toFixed(2) + ' ' + +(cy * K).toFixed(2) + '\n'; });
+  STARTS.forEach(([n, x, y]) => { t += 'start ' + n + ' ' + +(x * K).toFixed(2) + ' ' + +(y * K).toFixed(2) + '\n'; });
   fs.writeFileSync(path.join(outDir, 'zones.txt'), t);
 }
 console.log('만든 것: game2_map.glb(' + names.join(',') + '), ground.txt, obstacles.txt(' + obstacles.length + '), zones.txt');

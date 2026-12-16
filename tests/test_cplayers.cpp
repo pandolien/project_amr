@@ -546,7 +546,20 @@ void testGame2Skills() {
     for (int i = 0; i < 30; i++) w.Step(0.05);
     check(w.Jump(1) && !w.Jump(1), "점프 (공중에서 다시 못 뜀)");
     w.Step(0.05);
-    check(a->jumpH > 0 && a->airT > 0 && !w.Act(1, PlayerWorld::kActAttack), "공중에서는 공격 못 한다");
+    check(a->jumpH > 0 && a->airT > 0 && !w.Act(1, PlayerWorld::kActRoll) && !w.Act(1, PlayerWorld::kActSkill1), "공중에서는 대시·기술 못 한다");
+    check(w.Act(1, PlayerWorld::kActAttack) && a->act == PlayerWorld::kActAttack, "공중 평타 (궁수 점프하며 쏘기)");
+    for (int i = 0; i < 40 && (a->jumpH > 0 || a->act != PlayerWorld::kActNone); i++) w.Step(0.05);
+    // 공격이 끝나 가면 대시로 끊는다
+    for (int i = 0; i < 10; i++) w.Step(0.05);
+    check(w.Act(1, PlayerWorld::kActAttack), "평타");
+    check(!w.Act(1, PlayerWorld::kActRoll), "공격 시작 직후에는 대시로 못 끊는다");
+    for (int i = 0; i < 200 && !(a->actT >= a->actLen * 0.75); i++) w.Step(0.01);
+    check(w.Act(1, PlayerWorld::kActRoll) && a->act == PlayerWorld::kActRoll, "공격 끝무렵에는 대시로 끊는다");
+    for (int i = 0; i < 40; i++) w.Step(0.05);
+    w.Act(1, PlayerWorld::kActAttack);
+    for (int i = 0; i < 200 && !(a->actT >= a->actLen * 0.75); i++) w.Step(0.01);
+    check(w.Jump(1) && a->act == PlayerWorld::kActNone, "공격 끝무렵에는 점프로 끊는다");
+    w.Step(0.05);
     for (int i = 0; i < 40 && a->jumpH > 0; i++) w.Step(0.05);
     check(a->jumpH == 0 && a->landT > 0, "내려앉으면 착지 자세");
 }
