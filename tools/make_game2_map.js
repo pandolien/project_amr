@@ -125,18 +125,42 @@ const inPlaza = (x, y, pad) => PLAZAS.some((p) => Math.hypot(x - p[0], y - p[1])
 const START_R = 262;
 const STARTS = [['A', -START_R, -START_R, 0xc0392b], ['B', START_R, -START_R, 0x2e86c1], ['C', START_R, START_R, 0xf1c40f], ['D', -START_R, START_R, 0x8e44ad]];
 // 땅 높이 (물 빼고): 층과 층 사이는 짧은 절벽, 대각선 성문과 남쪽 오르막만 비탈
+// ---- 기울기 벡터 노이즈 (Perlin): 격자점마다 무작위 기울기 방향을 두고, 그 점에서 본 거리와 내적해 부드럽게 잇는다.
+//      여러 크기를 겹치면(fBm) 언덕, 1 - |노이즈| 를 겹치면(ridged) 날 선 산등성이가 된다. 좌표를 다른 노이즈로 살짝 비틀어(domain warp) 줄무늬를 없앤다.
+const PERM = (() => { let sd = 1337; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; }; const p = [...Array(256).keys()]; for (let i = 255; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; } return p.concat(p); })();
+const GRAD = [...Array(16).keys()].map((i) => [Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)]);
+function perlin(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, X = xi & 255, Y = yi & 255;
+  const g = (ix, iy, dx, dy) => { const v = GRAD[PERM[PERM[X + ix] + Y + iy] & 15]; return v[0] * dx + v[1] * dy; };
+  const f = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+  const u = f(xf), v = f(yf);
+  return lerp(lerp(g(0, 0, xf, yf), g(1, 0, xf - 1, yf), u), lerp(g(0, 1, xf, yf - 1), g(1, 1, xf - 1, yf - 1), u), v) * 1.41;   // 대략 -1..1
+}
+function fbm(x, y, oct) { let a = 1, f = 1, s = 0, n = 0; for (let i = 0; i < oct; i++) { s += a * perlin(x * f + i * 17.3, y * f - i * 9.1); n += a; a *= 0.5; f *= 2.03; } return s / n; }
+function ridged(x, y, oct) { let a = 1, f = 1, s = 0, n = 0, w = 1; for (let i = 0; i < oct; i++) { let r = 1 - Math.abs(perlin(x * f + 31.7 + i * 5.3, y * f - 12.9 - i * 7.7)); r *= r * w; w = Math.min(1, r * 2); s += a * r; n += a; a *= 0.5; f *= 2.1; } return s / n; }
+function warp(x, y) { return [x + 28 * fbm(x / 140 + 3.1, y / 140, 3), y + 28 * fbm(x / 140, y / 140 - 7.4, 3)]; }
+// 성 안 굴곡: 층마다 완만하게 (대성당 마당은 평평). 0 아래로는 안 내려간다 (최대 amp m)
+function cityBump(x, y) {
+  const r = Math.hypot(x, y), amp = r < R_CORE - 6 ? 0 : r < R_MID ? 3.5 * smooth(R_CORE - 6, R_CORE + 6, r) : 6.0;
+  return amp * Math.max(0, Math.min(1, 0.5 + 0.75 * fbm(x / 85, y / 85, 4)));
+}
+// 성 밖: 언덕(fBm) + 가장자리 산맥(ridged). 출발 야영지·성문 길·강 둘레는 낮게 비워 둔다
+function wildHeight(x, y) {
+  const [wx, wy] = warp(x, y), r = Math.hypot(x, y), e = Math.max(Math.abs(x), Math.abs(y));
+  const hills = 5 + 8 * fbm(wx / 80, wy / 80, 5);
+  let m = smooth(R_OUT + 12, 272, Math.max(r * 0.95, e));
+  m *= smooth(12, 45, roadDist(x, y)) * smooth(BANK + 4, 60, riverDist(x, y));
+  for (const st of STARTS) m *= smooth(24, 70, Math.hypot(x - st[1], y - st[2]));
+  const mount = 62 * Math.pow(ridged(wx / 120, wy / 120, 5), 1.3) + 10 * fbm(wx / 40, wy / 40, 3);
+  return Math.max(1.2, hills + m * mount + Math.max(0, e - 285) * 2.5);
+}
 function terraceAt(x, y) {
   const r = Math.hypot(x, y);
   let h = r < R_CORE - 3 ? Z_CORE : r < R_CORE + 3 ? lerp(Z_CORE, Z_MID, (r - R_CORE + 3) / 6) : r < R_MID - 2 ? Z_MID : r < R_MID + 4 ? lerp(Z_MID, Z_OUT, (r - R_MID + 2) / 6) : Z_OUT;
   if (Math.abs(x) < 7 && y < 0 && r < 92 && r > 44) h = lerp(Z_CORE, Z_MID, (r - 44) / 40);   // 남쪽 오르막
   for (const [ux, uy] of DIAG) { const along = x * ux + y * uy, side = Math.abs(-x * uy + y * ux); if (side < 7 && along > R_MID - 18 && along < R_MID + 22) h = lerp(Z_MID, Z_OUT, (along - (R_MID - 18)) / 40); }   // 대각선 성문 비탈
-  const e = Math.max(Math.abs(x), Math.abs(y));
-  if (r > R_OUT + 6) {   // 성 밖: 완만한 언덕 + 가장자리 절벽
-    const w = smooth(R_OUT + 6, R_OUT + 30, r);
-    h += w * (1.3 + 0.9 * Math.sin(x / 23) * Math.cos(y / 29) + 0.4 * Math.sin((x + y) / 13));   // 땅은 0.65 m 아래로 내려가면 못 걷는다
-    h += Math.max(0, e - 272) * 1.4 + Math.max(0, e - 288) * 2.0;
-  }
-  return h;
+  if (r < R_OUT + 6) return h + cityBump(x, y);
+  return lerp(h + cityBump(x, y), wildHeight(x, y), smooth(R_OUT + 6, R_OUT + 26, r));   // 땅은 0.65 m 아래로 내려가면 못 걷는다
 }
 function onBridge(x, y) { return roadDist(x, y) < STREET_W + 0.5; }
 function heightAt(x, y) {   // 엔진 좌표 -> 땅 높이 (m). 물은 음수
@@ -161,7 +185,9 @@ function colorAt(x, y, h) {
     col = mix(0x4a5838, 0x5c6443, 0.5 + 0.5 * Math.sin(x / 31) * Math.cos(y / 37));
     const fa = Math.atan2(y, x), nearGate = DIAG.some(([ux, uy]) => Math.abs(fa - Math.atan2(uy, ux)) < 0.35);
     if (nearGate && r < R_OUT + 32 && rd > 6) col = (Math.floor((x - y) / 7) & 1) ? 0x706c46 : 0x55663a;
-    const e = Math.max(Math.abs(x), Math.abs(y)); col = mix(col, 0x6a665e, smooth(270, 285, e));
+    col = mix(col, 0x3f4a33, smooth(6, 14, h));                      // 언덕 위는 짙은 숲빛
+    col = mix(col, 0x67635b, smooth(16, 28, h + 4 * fbm(x / 20, y / 20, 2)));   // 산: 바위
+    col = mix(col, 0xe6e9ec, smooth(44, 54, h + 5 * fbm(x / 15, y / 15, 2)));   // 산꼭대기: 눈
   } else if (r < R_CORE + 2) col = 0x7c766b;                 // 언덕 위 광장 (돌)
   else if (r < R_MID) col = 0x675e50;                       // 가운데 시가지 흙길
   else col = 0x625a4b;                                       // 바깥 시가지
@@ -264,7 +290,7 @@ function houseOk(x, y, rad) {
   return true;
 }
 function house(x, y, ang, len, wid, floors) {
-  const z = terraceAt(x, y), h = 3.2 * floors + 0.6, wc = WALLS[Math.floor(rnd() * WALLS.length)], rc = ROOFS[Math.floor(rnd() * ROOFS.length)];
+  const z = Math.min(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => terraceAt(x + Math.cos(ang) * len / 2 * a - Math.sin(ang) * wid / 2 * b, y + Math.sin(ang) * len / 2 * a + Math.cos(ang) * wid / 2 * b))), h = 3.2 * floors + 0.6, wc = WALLS[Math.floor(rnd() * WALLS.length)], rc = ROOFS[Math.floor(rnd() * ROOFS.length)];
   M('Houses').obox(x, y, ang, len, wid, z - 0.6, z + h, wc);
   if (floors > 1) M('Houses').obox(x, y, ang, len + 0.6, wid + 0.6, z + 3.2, z + 3.5, 0x4a3a2c);   // 층 사이 나무띠
   M('Houses').roof(x, y, ang, len + 0.8, wid + 1, z + h, 2.2 + wid * 0.35, rc, wc);
@@ -302,10 +328,7 @@ function pine(x, y) { const z = heightAt(x, y); M('Trees').cyl(x, y, 0.35, z, z 
       placed.push([x, y]); pine(x, y);
     }
   }
-  for (let k = 0; k < 70; k++) {   // 가장자리 바위
-    const a = rnd() * Math.PI * 2, x = Math.max(-292, Math.min(292, 330 * Math.cos(a))), y = Math.max(-292, Math.min(292, 330 * Math.sin(a))), z = heightAt(x, y), s = 3 + rnd() * 6;
-    M('Rocks').obox(x, y, rnd() * 3, s * 2.4, s * 1.8, z - 5, z + s * (0.4 + 0.6 * rnd()), 0x55524c, 0x605c55);
-  }
+
 }
 // ---- 출발 야영지 4곳: 깃대, 천막
 STARTS.forEach(([n, x, y, c]) => {
