@@ -1,7 +1,8 @@
 // game2 맵을 만든다: 600 x 600 m 성곽 도시 (2026-12-16 사용자 참고 그림: 겹겹 성벽, 언덕 위 대성당, 강 협곡과 다리, 빽빽한 집).
 //   node tools/make_game2_map.js [출력 폴더]   (기본: Data/Object/game2)
 // 만드는 것
-//   game2_map.glb   지도 모델 (노드: Terrain, Water, Bridges, Walls, Cathedral, Houses, Props, Trees, Rocks, Starts)
+//   game2_map.glb   지도 모델: 땅만 (노드: Terrain, Water, Bridges, Trees, Starts). GAME2_BUILDINGS=1 이면 임시 건물(Walls, Cathedral, Houses, Props)도
+//   slots.txt       건물 자리 (성벽 변·성문·탑·대성당·집·등불·광장): 따로 그린 건물을 붙일 곳
 //   ground.txt      땅 높이 표 (2 m 칸). 강(협곡 바닥)은 낮아서 걸을 수 없다
 //   obstacles.txt   성벽·탑·집·나무 같은 원 장애물 (x y 반지름)
 //   zones.txt       구역(층) 이름과 출발 자리
@@ -107,7 +108,7 @@ const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1
 // 강 (꺾은선을 부드럽게 다시 뽑는다)
 const RIVER_PTS = [[-300, 62], [-258, 55], [-215, 40], [-176, -2], [-160, -62], [-114, -122], [-38, -166], [50, -172], [108, -162], [140, -215], [150, -300]];
 const RIVER = (() => { const out = []; for (let i = 0; i < RIVER_PTS.length - 1; i++) { const p0 = RIVER_PTS[Math.max(0, i - 1)], p1 = RIVER_PTS[i], p2 = RIVER_PTS[i + 1], p3 = RIVER_PTS[Math.min(RIVER_PTS.length - 1, i + 2)]; for (let k = 0; k < 12; k++) { const t = k / 12, t2 = t * t, t3 = t2 * t; out.push([0, 1].map((d) => 0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3))); } } out.push(RIVER_PTS[RIVER_PTS.length - 1]); return out; })();
-const RIVER_W = 7, BANK = 13;                        // 물 반폭, 협곡 벽 끝
+const RIVER_W = 7, BANK = 22;                        // 물 반폭(평균), 협곡 벽 끝(가장 넓을 때)
 function segDist(x, y, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1; const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)); return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t); }
 function riverDist(x, y) { let d = 1e9; for (let i = 0; i < RIVER.length - 1; i++) d = Math.min(d, segDist(x, y, RIVER[i], RIVER[i + 1])); return d; }
 // 길: 대각선 큰길 4개(바깥 성문 → 언덕 아래), 고리 길 3개, 남쪽 언덕 오르막
@@ -141,7 +142,7 @@ function ridged(x, y, oct) { let a = 1, f = 1, s = 0, n = 0, w = 1; for (let i =
 function warp(x, y) { return [x + 28 * fbm(x / 140 + 3.1, y / 140, 3), y + 28 * fbm(x / 140, y / 140 - 7.4, 3)]; }
 // 성 안 굴곡: 층마다 완만하게 (대성당 마당은 평평). 0 아래로는 안 내려간다 (최대 amp m)
 function cityBump(x, y) {
-  const r = Math.hypot(x, y), amp = r < R_CORE - 6 ? 0 : r < R_MID ? 3.5 * smooth(R_CORE - 6, R_CORE + 6, r) : 6.0;
+  const r = Math.hypot(x, y), amp = r < R_CORE - 6 ? 0 : r < R_MID ? 5 * smooth(R_CORE - 6, R_CORE + 6, r) : 8.0;
   return amp * Math.max(0, Math.min(1, 0.5 + 0.75 * fbm(x / 85, y / 85, 4)));
 }
 // 성 밖: 언덕(fBm) + 가장자리 산맥(ridged). 출발 야영지·성문 길·강 둘레는 낮게 비워 둔다
@@ -154,31 +155,56 @@ function wildHeight(x, y) {
   const mount = 62 * Math.pow(ridged(wx / 120, wy / 120, 5), 1.3) + 10 * fbm(wx / 40, wy / 40, 3);
   return Math.max(1.2, hills + m * mount + Math.max(0, e - 285) * 2.5);
 }
+// 층 경계: 둥근 고리가 아니라 방향마다 들쭉날쭉한 언덕 가장자리 (각도를 단위원 위 점으로 바꿔 노이즈를 읽으니 한 바퀴 돌아 이어진다)
+function edgeR(R, x, y, k) { const a = Math.atan2(y, x), c = Math.cos(a), s = Math.sin(a); return R * (1 + 0.13 * fbm(c * 1.6 + k * 7.1, s * 1.6 - k * 3.3, 3) + 0.04 * fbm(c * 6 + k, s * 6 - k, 2)); }
+function cliffW(x, y, k) { return 4 + 10 * (0.5 + 0.5 * fbm(x / 55 + k * 4.4, y / 55 - k * 2.2, 3)); }   // 가파른 곳은 4 m, 완만한 곳은 14 m 에 걸쳐 내려간다
+const soft = (h0, h1, d, w) => lerp(h1, h0, smooth(-w / 2, w / 2, -d));   // d<0 이면 h0 쪽
 function terraceAt(x, y) {
   const r = Math.hypot(x, y);
-  let h = r < R_CORE - 3 ? Z_CORE : r < R_CORE + 3 ? lerp(Z_CORE, Z_MID, (r - R_CORE + 3) / 6) : r < R_MID - 2 ? Z_MID : r < R_MID + 4 ? lerp(Z_MID, Z_OUT, (r - R_MID + 2) / 6) : Z_OUT;
-  if (Math.abs(x) < 7 && y < 0 && r < 92 && r > 44) h = lerp(Z_CORE, Z_MID, (r - 44) / 40);   // 남쪽 오르막
-  for (const [ux, uy] of DIAG) { const along = x * ux + y * uy, side = Math.abs(-x * uy + y * ux); if (side < 7 && along > R_MID - 18 && along < R_MID + 22) h = lerp(Z_MID, Z_OUT, (along - (R_MID - 18)) / 40); }   // 대각선 성문 비탈
-  if (r < R_OUT + 6) return h + cityBump(x, y);
-  return lerp(h + cityBump(x, y), wildHeight(x, y), smooth(R_OUT + 6, R_OUT + 26, r));   // 땅은 0.65 m 아래로 내려가면 못 걷는다
+  const eC = edgeR(R_CORE, x, y, 1), eM = edgeR(R_MID, x, y, 2), wC = cliffW(x, y, 1), wM = cliffW(x, y, 2);
+  const big = 4 * fbm(x / 260 + 9, y / 260 - 4, 3);                                        // 맵 전체 큰 기울기·골짜기
+  const top = Z_CORE + 4 * (1 - Math.min(1, r / eC)) + 2.5 * fbm(x / 35, y / 35, 3);         // 대성당 언덕: 둥그스름한 꼭대기
+  const mid = Z_MID + cityBump(x, y) * 0.8, out = Z_OUT + cityBump(x, y);
+  let h = soft(top, soft(mid, out, r - eM, wM), r - eC, wC);
+  h += 1.6 * fbm(x / 7, y / 7, 2) * (smooth(0, wC, wC / 2 - Math.abs(r - eC)) + smooth(0, wM, wM / 2 - Math.abs(r - eM)));   // 비탈은 바위처럼 울퉁불퉁
+  h += big * smooth(R_CORE, R_OUT, r);
+  // 오르막 길: 언덕 남쪽, 대각선 성문. 길 가장자리는 부드럽게 섞는다
+  { const side = Math.abs(x), t = smooth(10, 5, side) * (y < 0 ? 1 : 0) * smooth(eC - 14, eC - 8, r) * smooth(eC + 42, eC + 34, r);
+    const rampH = lerp(top, mid, (r - (eC - 10)) / 44); h = lerp(h, rampH, t); }
+  for (const [ux, uy] of DIAG) { const along = x * ux + y * uy, side = Math.abs(-x * uy + y * ux), e = edgeR(R_MID, ux, uy, 2);
+    const t = smooth(11, 6, side) * smooth(e - 26, e - 18, along) * smooth(e + 30, e + 22, along); if (t > 0) h = lerp(h, lerp(Z_MID + cityBump(x, y) * 0.8, Z_OUT + cityBump(x, y) + big * smooth(R_CORE, R_OUT, r), (along - (e - 18)) / 40), t); }
+  h = Math.max(h, 1.2);
+  if (r < R_OUT + 6) return h;
+  return lerp(h, wildHeight(x, y), smooth(R_OUT + 6, R_OUT + 26, r));   // 땅은 0.65 m 아래로 내려가면 못 걷는다
 }
 function onBridge(x, y) { return roadDist(x, y) < STREET_W + 0.5; }
+// 강: 폭·깊이·둑이 곳곳에서 다르다
+const riverW = (x, y) => RIVER_W * (0.75 + 0.55 * (0.5 + 0.5 * fbm(x / 60, y / 60, 2)));
+const bankW = (x, y) => riverW(x, y) + 3 + 9 * (0.5 + 0.5 * fbm(x / 45 + 5, y / 45 - 3, 3));
 function heightAt(x, y) {   // 엔진 좌표 -> 땅 높이 (m). 물은 음수
   const h = terraceAt(x, y), dr = riverDist(x, y);
-  if (dr < BANK && onBridge(x, y)) return h;              // 다리 위
-  if (dr < RIVER_W) return -9;
-  if (dr < BANK) return lerp(-9, h, Math.pow((dr - RIVER_W) / (BANK - RIVER_W), 0.6));   // 깎아지른 협곡 벽
+  if (dr > 30) return h;
+  const w = riverW(x, y), b = bankW(x, y), bed = -9 + 1.5 * fbm(x / 20, y / 20, 2);
+  if (dr < b && onBridge(x, y)) return h;              // 다리 위
+  if (dr < w) return bed;
+  if (dr < b) { const t = (dr - w) / (b - w), shelf = 0.35 + 0.2 * fbm(x / 30, y / 30, 2); const k = t < shelf ? 0.45 * smooth(0, shelf, t) : 0.45 + 0.55 * smooth(shelf, 1, t); return lerp(bed, h, k) + 0.8 * fbm(x / 5, y / 5, 2) * (1 - Math.abs(2 * t - 1)); }   // 협곡 벽: 중간에 턱이 있는 두 단 비탈
   return h;
 }
 const WATER_Z = -6.5;
 
-const nodes = {}; const M = (name) => nodes[name] || (nodes[name] = new Mesh());
+// 건물(성벽·탑·성문·대성당·집·등불·우물)은 사용자가 따로 그려 붙인다 (2026-12-16). 기본은 땅만 내보내고, 건물 자리는 slots.txt 로 적는다.
+// GAME2_BUILDINGS=1 이면 예전처럼 임시 건물 모양과 장애물도 같이 넣는다 (자리 확인용)
+const BUILD = process.env.GAME2_BUILDINGS === '1';
+const BUILDING_NODES = new Set(['Walls', 'Cathedral', 'Houses', 'Props']);
+const nodes = {}, sink = new Mesh(); const M = (name) => (!BUILD && BUILDING_NODES.has(name)) ? sink : nodes[name] || (nodes[name] = new Mesh());
+const slots = [];   // [종류, x, y, z, 방향(라디안), 길이, 폭, 높이, 덧붙임]
+const slot = (kind, x, y, z, ang, len, wid, h, extra) => slots.push([kind, x, y, z, ang || 0, len || 0, wid || 0, h || 0, extra === undefined ? '' : extra]);
 const obstacles = [];   // [x, y, r]
 const mix = (a, b, t) => { t = Math.max(0, Math.min(1, t)); const f = (s) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t); return (f(16) << 16) | (f(8) << 8) | f(0); };
 const shade = (col, k) => { const f = (s) => Math.max(0, Math.min(255, Math.round(((col >> s) & 255) * k))); return (f(16) << 16) | (f(8) << 8) | f(0); };
 
 // ---- 지형 색: 꼭짓점마다
-function colorAt(x, y, h) {
+function colorAt(x, y, h, slope) {
   const r = Math.hypot(x, y), dr = riverDist(x, y), rd = roadDist(x, y);
   let col;
   if (r > R_OUT + 4) {   // 성 밖: 풀밭 + 성문 앞 밭 + 가장자리 바위
@@ -188,29 +214,30 @@ function colorAt(x, y, h) {
     col = mix(col, 0x3f4a33, smooth(6, 14, h));                      // 언덕 위는 짙은 숲빛
     col = mix(col, 0x67635b, smooth(16, 28, h + 4 * fbm(x / 20, y / 20, 2)));   // 산: 바위
     col = mix(col, 0xe6e9ec, smooth(44, 54, h + 5 * fbm(x / 15, y / 15, 2)));   // 산꼭대기: 눈
-  } else if (r < R_CORE + 2) col = 0x7c766b;                 // 언덕 위 광장 (돌)
-  else if (r < R_MID) col = 0x675e50;                       // 가운데 시가지 흙길
-  else col = 0x625a4b;                                       // 바깥 시가지
-  if (r < R_OUT + 4) col = mix(col, 0x857c6c, 1 - smooth(STREET_W - 1, STREET_W + 1, rd));   // 돌길
-  if (r < R_OUT + 4 && inPlaza(x, y)) col = 0x81796a;
+  } else {   // 성 안 (건물은 따로 붙인다): 풀밭에 흙 자리가 얼룩덜룩
+    col = mix(0x4f6039, 0x66704a, 0.5 + 0.6 * fbm(x / 26, y / 26, 3));
+    col = mix(col, 0x6f6450, smooth(0.15, 0.45, fbm(x / 18 + 11, y / 18 - 6, 3)));
+  }
+  if (r < R_OUT + 4) col = mix(col, 0x7e705a, 0.85 * (1 - smooth(STREET_W - 2, STREET_W + 1, rd + 1.2 * fbm(x / 6, y / 6, 2))));   // 흙길 (가장자리 들쭉날쭉)
+  if (r < R_OUT + 4 && inPlaza(x, y, -3)) col = mix(col, 0x7e705a, 0.7);
   if (r > R_OUT + 4 && rd < STREET_W) col = mix(col, 0x8a7a5a, 1 - smooth(STREET_W - 1.5, STREET_W, rd));   // 성 밖 흙길
-  if (dr < BANK && !onBridge(x, y)) col = mix(0x34322f, 0x5a554d, (h + 9) / 14);   // 협곡 벽·바닥
-  if (Math.abs(Math.hypot(x, y) - R_CORE) < 3.5 || Math.abs(Math.hypot(x, y) - R_MID - 1) < 3.5) if (h < Z_CORE - 0.5 && h > Z_OUT + 0.5) col = 0x5a554d;   // 층 사이 절벽
+  if (dr < bankW(x, y) && !onBridge(x, y)) col = mix(0x34322f, 0x5a554d, (h + 9) / 14);   // 협곡 벽·바닥
+  if (r < R_OUT + 4 && !(rd < STREET_W)) col = mix(col, mix(0x4e4a44, 0x5f5a52, 0.5 + 0.5 * fbm(x / 9, y / 9, 2)), smooth(0.3, 0.75, slope));   // 비탈: 바위
   return shade(col, 0.97 + 0.03 * Math.sin(x * 1.7 + y * 2.3));
 }
 {
-  const memo = new Map(), corner = (x, y) => { const k = x + ',' + y; let v = memo.get(k); if (!v) { const h = heightAt(x, y); v = [[x, y, h], colorAt(x, y, h)]; memo.set(k, v); } return v; };
+  const memo = new Map(), corner = (x, y) => { const k = x + ',' + y; let v = memo.get(k); if (!v) { const h = heightAt(x, y), sl = Math.hypot(heightAt(x + 1, y) - heightAt(x - 1, y), heightAt(x, y + 1) - heightAt(x, y - 1)) / 2; v = [[x, y, h], colorAt(x, y, h, sl)]; memo.set(k, v); } return v; };
   const cellQuad = (x, y, cs) => { const a = corner(x, y), b = corner(x + cs, y), c = corner(x + cs, y + cs), d = corner(x, y + cs); M('Terrain').triC(a[0], b[0], c[0], a[1], b[1], c[1]); M('Terrain').triC(a[0], c[0], d[0], a[1], c[1], d[1]); };
   const C = 4;
   for (let x = -H2; x < H2; x += C) for (let y = -H2; y < H2; y += C) {
     const cx = x + C / 2, cy = y + C / 2, r = Math.hypot(cx, cy);
-    const fine = riverDist(cx, cy) < BANK + 5 || Math.abs(r - R_CORE) < 7 || Math.abs(r - R_MID - 1) < 7 || roadDist(cx, cy) < STREET_W + 3 || (Math.abs(cx) < 10 && cy < 0 && r < 96);   // 절벽·강·길 가장자리만 촘촘히
+    const fine = riverDist(cx, cy) < BANK + 3 || Math.abs(r - edgeR(R_CORE, cx, cy, 1)) < 12 || Math.abs(r - edgeR(R_MID, cx, cy, 2)) < 14 || roadDist(cx, cy) < STREET_W + 3 || (Math.abs(cx) < 10 && cy < 0 && r < 96);   // 절벽·강·길 가장자리만 촘촘히
     if (fine) for (let i = 0; i < C; i += 2) for (let j = 0; j < C; j += 2) cellQuad(x + i, y + j, 2); else cellQuad(x, y, C);
   }
 }
 // ---- 강물: 꺾은선 따라 띠
 for (let i = 0; i < RIVER.length - 1; i++) {
-  const a = RIVER[i], b = RIVER[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l * (RIVER_W + 1), ny = dx / l * (RIVER_W + 1);
+  const a = RIVER[i], b = RIVER[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l * (RIVER_W * 1.6), ny = dx / l * (RIVER_W * 1.6);
   M('Water').quad([a[0] - nx, a[1] - ny, WATER_Z], [b[0] - nx, b[1] - ny, WATER_Z], [b[0] + nx, b[1] + ny, WATER_Z], [a[0] + nx, a[1] + ny, WATER_Z], 0x2f5566);
 }
 // ---- 다리: 길이 강을 건너는 곳 (길 위를 1 m 마다 짚어 물 위 구간을 찾는다)
@@ -232,12 +259,13 @@ for (let i = 0; i < RIVER.length - 1; i++) {
 }
 // ---- 성벽 + 탑: 다각형, 성문 자리는 비운다
 const TOWER_COL = 0x55524c, WALL_COL = 0x625e57, WALL_TOP = 0x6e6a62, SPIRE = 0x2c3038;
-function tower(x, y, r, z0, z1, spire) { M('Walls').cyl(x, y, r, z0, z1, TOWER_COL, 10); M('Walls').cyl(x, y, r + 0.4, z1 - 0.6, z1 + 0.6, WALL_TOP, 10); if (spire) M('Walls').cone(x, y, r + 0.6, z1 + 0.6, z1 + r * 2.2, SPIRE, 10); obstacles.push([x, y, r + 0.3]); }
+function tower(x, y, r, z0, z1, spire) { slot('tower', x, y, z0 + 1, 0, r * 2, r * 2, z1 - z0 - 1, spire ? 'spire' : 'flat'); M('Walls').cyl(x, y, r, z0, z1, TOWER_COL, 10); M('Walls').cyl(x, y, r + 0.4, z1 - 0.6, z1 + 0.6, WALL_TOP, 10); if (spire) M('Walls').cone(x, y, r + 0.6, z1 + 0.6, z1 + r * 2.2, SPIRE, 10); obstacles.push([x, y, r + 0.3]); }
 function ringWall(R, n, hgt, gates, gateW, ofs) {
-  const pts = []; for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n + (ofs || 0); pts.push([R * Math.cos(a), R * Math.sin(a)]); }
+  const pts = []; for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n + (ofs || 0), c = Math.cos(a), sn = Math.sin(a), rr = R === R_OUT ? R : edgeR(R === R_CORE ? R_CORE : R_MID, c, sn, R === R_CORE ? 1 : 2) + (R - (R === R_CORE ? R_CORE : R_MID)); pts.push([rr * c, rr * sn]); }   // 성벽은 언덕 가장자리를 따라
   const isGate = (x, y) => gates.some((g) => Math.hypot(x - g[0], y - g[1]) < gateW);
   for (let i = 0; i < n; i++) {
     const a = pts[i], b = pts[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]), ang = Math.atan2(b[1] - a[1], b[0] - a[0]), steps = Math.ceil(L / 3);
+    { const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; slot('wall', mx, my, terraceAt(mx * 0.97, my * 0.97), ang, L, 3, hgt, 'R' + R); }   // 한 변 (성문 자리는 gate 로 따로)
     for (let k = 0; k < steps; k++) {
       const t0 = k / steps, t1 = (k + 1) / steps, x = a[0] + (b[0] - a[0]) * (t0 + t1) / 2, y = a[1] + (b[1] - a[1]) * (t0 + t1) / 2;
       if (isGate(x, y)) continue;
@@ -250,15 +278,18 @@ function ringWall(R, n, hgt, gates, gateW, ofs) {
   }
   gates.forEach(([gx, gy]) => {   // 성문: 양쪽 큰 탑 + 위 다리 (지나갈 수 있게 높이 띄운다)
     const ang = Math.atan2(gy, gx) + Math.PI / 2, ox = Math.cos(ang) * (gateW + 1), oy = Math.sin(ang) * (gateW + 1), zt = Math.max(terraceAt(gx * 0.97, gy * 0.97), terraceAt(gx, gy));
+    slot('gate', gx, gy, terraceAt(gx, gy), ang, gateW * 2, 4, hgt + 7, 'R' + R);
     tower(gx + ox, gy + oy, 4.6, terraceAt(gx + ox, gy + oy) - 1, zt + hgt + 7, true); tower(gx - ox, gy - oy, 4.6, terraceAt(gx - ox, gy - oy) - 1, zt + hgt + 7, true);
     M('Walls').obox(gx, gy, ang, gateW * 2 + 2, 4, zt + 6.5, zt + hgt + 2, WALL_COL, WALL_TOP);
     M('Walls').obox(gx, gy, ang, gateW * 2, 0.4, zt + 6.0, zt + 6.5, 0x3a2a1c);   // 내린 쇠살문 끝
   });
 }
+const OBS_BUILD0 = obstacles.length;
 ringWall(R_CORE, 12, 7, [[0, -R_CORE]], 6, Math.PI / 12);
 ringWall(R_MID + 1, 20, 8, DIAG.map(([ux, uy]) => [ux * (R_MID + 1), uy * (R_MID + 1)]), 6.5, Math.PI / 20);
 ringWall(R_OUT, 28, 10, DIAG.map(([ux, uy]) => [ux * R_OUT, uy * R_OUT]), 7, Math.PI / 28);
 // ---- 대성당 (언덕 위, 정문이 남쪽)
+slot('cathedral', 0, 4, Z_CORE, Math.PI / 2, 56, 36, 62, 'front=south');
 {
   const z = Z_CORE, ST = 0x4f4d52, ST2 = 0x5d5a5e, RF = 0x2e333c, GL = 0xf0b860;
   const C = (cx, cy, ang, len, wid, h, roofH) => { M('Cathedral').obox(cx, cy, ang, len, wid, z - 0.5, z + h, ST, ST2); if (roofH) M('Cathedral').roof(cx, cy, ang, len + 1, wid + 1, z + h, roofH, RF, ST); };
@@ -281,7 +312,7 @@ ringWall(R_OUT, 28, 10, DIAG.map(([ux, uy]) => [ux * R_OUT, uy * R_OUT]), 7, Mat
 const ROOFS = [0x343a44, 0x3d434d, 0x5a3c30, 0x4a3328, 0x2f343c], WALLS = [0xb8ab90, 0x9f927a, 0x8a7a62, 0xa69a86, 0x6f655a];
 function houseOk(x, y, rad) {
   const r = Math.hypot(x, y);
-  if (r < R_CORE + 10 || Math.abs(r - (R_MID + 1)) < 8 + rad || r > R_OUT - 7 - rad) return false;
+  if (r < edgeR(R_CORE, x, y, 1) + 10 || Math.abs(r - edgeR(R_MID, x, y, 2) - 1) < 10 + rad || r > R_OUT - 7 - rad) return false;
   if (roadDist(x, y) < STREET_W + 2.2 + rad) return false;
   if (riverDist(x, y) < BANK + 3 + rad) return false;
   if (inPlaza(x, y, rad)) return false;
@@ -291,6 +322,7 @@ function houseOk(x, y, rad) {
 }
 function house(x, y, ang, len, wid, floors) {
   const z = Math.min(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => terraceAt(x + Math.cos(ang) * len / 2 * a - Math.sin(ang) * wid / 2 * b, y + Math.sin(ang) * len / 2 * a + Math.cos(ang) * wid / 2 * b))), h = 3.2 * floors + 0.6, wc = WALLS[Math.floor(rnd() * WALLS.length)], rc = ROOFS[Math.floor(rnd() * ROOFS.length)];
+  slot('house', x, y, z, ang, len, wid, h, floors);
   M('Houses').obox(x, y, ang, len, wid, z - 0.6, z + h, wc);
   if (floors > 1) M('Houses').obox(x, y, ang, len + 0.6, wid + 0.6, z + 3.2, z + 3.5, 0x4a3a2c);   // 층 사이 나무띠
   M('Houses').roof(x, y, ang, len + 0.8, wid + 1, z + h, 2.2 + wid * 0.35, rc, wc);
@@ -311,10 +343,11 @@ let houseCount = 0;
 for (const s of ROADS) {
   const L = Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]); if (L < 20) continue;
   const ang = Math.atan2(s[1][1] - s[0][1], s[1][0] - s[0][0]);
-  for (let t = 10; t < L; t += 28) { const x = s[0][0] + Math.cos(ang) * t - Math.sin(ang) * (STREET_W + 0.8), y = s[0][1] + Math.sin(ang) * t + Math.cos(ang) * (STREET_W + 0.8); if (riverDist(x, y) < BANK + 1 || Math.hypot(x, y) > R_OUT + 30) continue; const z = terraceAt(x, y); M('Props').cyl(x, y, 0.15, z, z + 3, 0x2b241e, 5); M('Props').obox(x, y, 0, 0.5, 0.5, z + 3, z + 3.6, 0xffa040); }
+  for (let t = 10; t < L; t += 28) { const x = s[0][0] + Math.cos(ang) * t - Math.sin(ang) * (STREET_W + 0.8), y = s[0][1] + Math.sin(ang) * t + Math.cos(ang) * (STREET_W + 0.8); if (riverDist(x, y) < BANK + 1 || Math.hypot(x, y) > R_OUT + 30) continue; const z = terraceAt(x, y); slot('torch', x, y, z, ang); M('Props').cyl(x, y, 0.15, z, z + 3, 0x2b241e, 5); M('Props').obox(x, y, 0, 0.5, 0.5, z + 3, z + 3.6, 0xffa040); }
 }
 // 광장: 우물
-PLAZAS.forEach(([x, y]) => { const z = terraceAt(x, y); M('Props').cyl(x, y, 2.2, z - 0.2, z + 0.9, 0x6a655c, 12); M('Props').cyl(x, y, 1.6, z + 0.9, z + 0.95, 0x2f5566, 12); obstacles.push([x, y, 2.4]); });
+PLAZAS.forEach(([x, y, pr]) => { const z = terraceAt(x, y); slot('plaza', x, y, z, 0, pr * 2, pr * 2, 0, 'well'); M('Props').cyl(x, y, 2.2, z - 0.2, z + 0.9, 0x6a655c, 12); M('Props').cyl(x, y, 1.6, z + 0.9, z + 0.95, 0x2f5566, 12); obstacles.push([x, y, 2.4]); });
+if (!BUILD) obstacles.length = OBS_BUILD0;   // 건물 장애물은 건물을 붙일 때 같이 넣는다
 // ---- 성 밖: 침엽수 숲, 바위
 function pine(x, y) { const z = heightAt(x, y); M('Trees').cyl(x, y, 0.35, z, z + 2, 0x4a3426, 5); M('Trees').cone(x, y, 2.4, z + 1.4, z + 7.5, 0x2c4a30, 6); M('Trees').cone(x, y, 1.7, z + 4.5, z + 9.5, 0x2f5233, 6); obstacles.push([x, y, 0.7]); }
 {
@@ -379,5 +412,12 @@ fs.writeFileSync(path.join(outDir, 'obstacles.txt'), '# 원 장애물: x y 반�
   ZONE_OUT.forEach(([nm, cx, cy], i) => { t += 'zone ' + i + ' ' + nm + ' 0 0 ' + +(cx * K).toFixed(2) + ' ' + +(cy * K).toFixed(2) + '\n'; });
   STARTS.forEach(([n, x, y]) => { t += 'start ' + n + ' ' + +(x * K).toFixed(2) + ' ' + +(y * K).toFixed(2) + '\n'; });
   fs.writeFileSync(path.join(outDir, 'zones.txt'), t);
+}
+{
+  let t = '# 건물 자리 (엔진 좌표, Z-up, m). tools/make_game2_map.js 가 만든다. 건물 모델을 따로 만들어 이 자리에 붙인다\n';
+  t += '# 종류 x y z(바닥 높이) 방향(라디안, 길이 축이 엔진 +x 에서 반시계) 길이 폭 높이 덧붙임\n';
+  t += '#   wall: 성벽 한 변(가운데, 길이 방향), 덧붙임 R=성벽 반지름 / gate: 성문(통로 폭=길이) / tower: 탑(덧붙임 spire 뾰족 지붕) / cathedral / house(덧붙임 층수) / torch / plaza(우물 광장, 길이=지름)\n';
+  t += slots.map((o) => [o[0], ...o.slice(1, 8).map((v, i) => +(v * (i < 2 || i === 4 || i === 5 ? K : 1)).toFixed(3)), o[8]].join(' ')).join('\n') + '\n';
+  fs.writeFileSync(path.join(outDir, 'slots.txt'), t);
 }
 console.log('만든 것: game2_map.glb(' + names.join(',') + '), ground.txt, obstacles.txt(' + obstacles.length + '), zones.txt, 집 ' + houseCount);
