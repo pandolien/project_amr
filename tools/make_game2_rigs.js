@@ -470,6 +470,16 @@ function footAt(f, g, m, side) {   // 위상 f(0=뒤꿈치 딛기)에서 발목 
     return { a: add(pv, back), p: pitch };
   };
   const hs = roll ? g.heel * D2R : 0, to = roll ? g.toeOff * D2R : 0;
+  if (g.backpedal) {   // 뒷걸음질(뒤로 뛰기): 발볼로 딛고 뒤꿈치는 거의 땅에 대지 않는다. 다리를 뒤로 뻗어 발끝부터 닿고, 몸 앞쪽에서 발볼로 밀어낸다
+    const ld = g.land * D2R, keep = 0.45;
+    const bp = (u, k) => ({ ...P(u, -ld * k, TOE), toe: ld * k });
+    if (f < g.beta) { const s = f / g.beta, u = D / 2 - D * s, w = Math.max(0, 1 - s / 0.3); return bp(u, keep + (1 - keep) * w * w); }
+    const s = (f - g.beta) / (1 - g.beta), e = smooth(s);
+    const A0 = bp(-D / 2, keep), A1 = bp(D / 2, 1);
+    const a = A0.a.map((x, k) => lerp(x, A1.a[k], k === 2 ? s : e));
+    a[2] += g.lift * Math.sin(Math.PI * Math.pow(s, 0.75)) + g.kick * 0.6 * Math.sin(Math.PI * Math.min(1, s * 1.6));
+    return { a, p: lerp(A0.p, A1.p, smooth(s)), toe: lerp(A0.toe, A1.toe, smooth(s)) };
+  }
   const stanceStart = () => P(D / 2, hs, HEEL), stanceEnd = () => ({ ...P(-D / 2, -to, TOE), toe: to });
   if (f < g.beta) {
     const s = f / g.beta, u = D / 2 - D * s;
@@ -491,7 +501,8 @@ function gait(S, aL, aR, G, dir) {
   dir = dir || 'F';
   const g = G[dir === 'B' ? 'F' : dir] ? { ...G, ...G[dir === 'B' ? 'B' : dir] } : G;
   const N = 32, keys = [], TAU = Math.PI * 2, sideways = dir === 'L' || dir === 'R';
-  const m = dir === 'L' ? [-1, 0] : dir === 'R' ? [1, 0] : [0, 1];
+  const m = dir === 'L' ? [-1, 0] : dir === 'R' ? [1, 0] : dir === 'B' && g.backpedal ? [0, -1] : [0, 1];
+  const bs = g.backpedal ? -1 : 1;   // 뒷걸음질: 다리 앞뒤가 반대라 골반·어깨 돌림과 팔 흔들기 방향도 반대
   g.D = g.v * g.beta * g.len;
   g.roll = !sideways;
   const hRaw = [], hEnv = [], preSwingEnd = {};
@@ -527,7 +538,7 @@ function gait(S, aL, aR, G, dir) {
     let FL = footAt(fL, g, m, 'L'), FR = footAt(fR, g, m, 'R');
     // 골반: 왼발 체중(위상 β/2)일 때 c2 = 1
     const c1 = Math.cos(TAU * (ph - g.beta / 2));                    // +1: 왼다리에 체중
-    const yaw = sideways ? 0 : g.pelvisYaw * Math.cos(TAU * ph);      // 왼다리가 앞일 때 골반 오른쪽이 앞으로 (z-)
+    const yaw = sideways ? 0 : bs * g.pelvisYaw * Math.cos(TAU * ph);      // 왼다리가 앞일 때 골반 오른쪽이 앞으로 (z-)
     const rollA = sideways ? 0 : -g.pelvisRoll * c1;                  // 체중 반대쪽(들린 다리) 골반이 처진다
     const sway = sideways ? 0 : -g.sway * c1;                         // 골반이 체중 다리 쪽으로
     const turnIn = sideways ? (dir === 'R' ? -14 : 14) : 0;   // 옆걸음: 골반은 가는 쪽으로 조금 돌고 가슴은 앞을 본다
@@ -592,15 +603,15 @@ function gait(S, aL, aR, G, dir) {
     const base = (j) => (S[j] || [0, 0, 0]);
     // 팔: 힘을 빼고 다리와 반대로 (왼발 앞 → 오른팔 앞). 다리보다 조금 늦게, 앞으로 조금 더. 아래팔은 앞으로 갈 때만 살짝 더 굽힌다
     const ca = Math.cos(TAU * (ph - 0.06)), sw = (x) => (x > 0 ? x : x * 0.7);
-    const armK = sideways ? 0.3 : dir === 'B' ? 0.6 : 1;
-    const armL = sw(-g.arm * armK * ca * aL), armR = sw(g.arm * armK * ca * aR);
+    const armK = sideways ? 0.3 : dir === 'B' && !g.backpedal ? 0.6 : 1;
+    const armL = sw(-bs * g.arm * armK * ca * aL), armR = sw(bs * g.arm * armK * ca * aR);
     k.LArm = [armL + 2, 5, 0]; k.RArm = [armR + 2, -5, 0];
     k.LFore = [g.elbow + Math.max(0, armL) * 0.5, 0, 0]; k.RFore = [g.elbow + Math.max(0, armR) * 0.5, 0, 0];
     k.LHand = [0, 0, 0];
     k.RHand = [S.levelR ? -(k.RArm[0] + k.RFore[0]) : 0, 0, 0];   // 창·석궁은 흔들려도 앞으로 수평
-    const lean = dir === 'F' ? g.lean : dir === 'B' ? -g.lean * 0.3 : g.lean * 0.4;
+    const lean = dir === 'F' ? g.lean : dir === 'B' ? (g.backpedal ? g.lean : -g.lean * 0.3) : g.lean * 0.4;
     // 어깨(가슴)는 골반과 반대로 돈다: 왼발이 앞이면 골반 왼쪽이 앞(root z-), 어깨는 오른쪽이 앞(가슴 z+)
-    const twist = sideways ? 0 : g.twist * Math.cos(TAU * (ph - 0.03));
+    const twist = sideways ? 0 : bs * g.twist * Math.cos(TAU * (ph - 0.03));
     // 가슴 각도는 골반 기준이라 골반 돌림·기울임을 먼저 되돌리고 그 위에 어깨 돌림·기울임을 얹는다
     //   어깨는 골반이 처진 쪽과 반대로 기울고(골반 왼쪽이 처지면 왼어깨가 올라감), 숨 쉬듯 가슴이 걸음마다 살짝 들린다
     const chestRoll = -rollA * 0.6, sideLean = sideways ? (dir === 'R' ? 3 : -3) : 0;
@@ -612,7 +623,7 @@ function gait(S, aL, aR, G, dir) {
     k.rootT = rootT;
     keys.push([ph * g.len, k]);
   }
-  if (dir === 'B') {   // 뒤로 걷기: 앞 걸음을 거꾸로 재생 (발이 땅에 붙은 채로 뒤로 간다)
+  if (dir === 'B' && !g.backpedal) {   // 뒤로 걷기: 앞 걸음을 거꾸로 재생 (발이 땅에 붙은 채로 뒤로 간다)
     const rev = keys.map(([t, k]) => [g.len - t, k]).reverse();
     return { len: g.len, loop: true, linear: true, keys: rev };
   }
@@ -641,9 +652,10 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
     kneeCurve: [[0, 5], [0.24, 19], [0.42, 8], [0.55, 4], [0.62, 5]], hRate: 0.35, preKnee: [[0.55, 5], [0.8, 12], [1, 38]],
     pelvisYaw: 9, pelvisRoll: 5, sway: 0.024, arm: 20, elbow: 14, lean: 1, bodyLean: 2, footBack: 0.05, twist: 5, chestBob: 1, run: false,
     B: { v: 0.98, bodyLean: -1, footBack: -0.02 }, L: { v: 0.98, len: 0.8, beta: 0.62, width: 0.06, cross: 0.06, crossBow: 0.07, lift: 0.07, h: 0.93 }, R: { v: 0.98, len: 0.8, beta: 0.62, width: 0.06, cross: 0.06, crossBow: 0.07, lift: 0.07, h: 0.93 } };   // 옆걸음 속도는 게임(Players.cpp: 걷기 1.4 x 0.7)과 같다
+  // 뒤로 뛰기(B)는 앞 뛰기를 거꾸로 돌린 것이 아니라 따로 만든 뒷걸음질: 발볼로 딛고, 무릎을 굽히고 몸은 조금 앞으로, 보폭 짧고 빠르게
   const R = { v: 5.0, len: 0.66, beta: 0.3, width: 0.08, h: 0.9, bob: 0.02, straight: 0.985, lift: 0.1, kick: 0.22, heel: 8, toeOff: 35, flightUp: 0.03,
     pelvisYaw: 14, pelvisRoll: 6, sway: 0.02, arm: 34, elbow: 80, lean: 4, bodyLean: 11, footBack: 0.13, twist: 16, chestBob: 2, run: true,
-    B: { v: 3.0, bodyLean: -6, footBack: -0.06 }, L: { v: 3.0, len: 0.46, beta: 0.4, width: 0.06, cross: 0.07, crossBow: 0.08, lift: 0.1, kick: 0.04, h: 0.88 }, R: { v: 3.0, len: 0.46, beta: 0.4, width: 0.06, cross: 0.07, crossBow: 0.08, lift: 0.1, kick: 0.04, h: 0.88 } };   // 옆으로 뛰기: 발이 엇갈리며 게임 속도(뛰기 5 x 0.6)와 같은 보폭
+    B: { backpedal: true, v: 3.0, len: 0.5, beta: 0.42, h: 0.86, straight: 0.97, lift: 0.07, kick: 0.12, land: 28, bodyLean: 6, lean: 3, footBack: 0, arm: 24, elbow: 85, pelvisYaw: 8, twist: 10, flightUp: 0.015 }, L: { v: 3.0, len: 0.46, beta: 0.4, width: 0.06, cross: 0.07, crossBow: 0.08, lift: 0.1, kick: 0.04, h: 0.88 }, R: { v: 3.0, len: 0.46, beta: 0.4, width: 0.06, cross: 0.07, crossBow: 0.08, lift: 0.1, kick: 0.04, h: 0.88 } };   // 옆으로 뛰기: 발이 엇갈리며 게임 속도(뛰기 5 x 0.6)와 같은 보폭
   // 8 방향: 앞·뒤·왼쪽·오른쪽 네 동작을 만들고, 대각선은 게임이 이웃한 둘을 섞는다 (위상을 맞춰 섞는다)
   const out = { Idle: idle };
   for (const [nm, g] of [['Walk', W], ['Run', R]]) for (const d of ['F', 'B', 'L', 'R']) out[nm + (d === 'F' ? '' : d)] = gait(S, aL, aR, g, d);
