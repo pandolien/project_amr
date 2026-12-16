@@ -1,4 +1,5 @@
 #include "CSimul/Engine.h"
+#include "CSimul/Prof.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -461,12 +462,13 @@ bool Engine::Step(double dt, String* error) {
         if (error) *error = "dt 는 0 보다 큰 유한한 숫자여야 합니다";
         return false;
     }
+    SIMUL_PROF("Engine::Step");
     inStep_ = true;
-    Refresh();
+    { SIMUL_PROF(" .Refresh"); Refresh(); }
     Array<Command> cmds;
     cmds.swap(commands_);
     if (backend_) backend_->BeginUpdate();
-    for (size_t i = 0; i < cmds.size(); i++) applyCommand(cmds[i]);
+    { SIMUL_PROF(" .applyCommands"); for (size_t i = 0; i < cmds.size(); i++) applyCommand(cmds[i]); }
     advance(dt);
     if (backend_) backend_->EndUpdate();
     time_ += dt;
@@ -476,6 +478,7 @@ bool Engine::Step(double dt, String* error) {
     deliver.swap(toDeliver_);
     if (listener_) {
         for (size_t i = 0; i < deliver.size(); i++) listener_->OnEvent(*this, deliver[i]);
+        SIMUL_PROF(" .OnTick (game)");
         listener_->OnTick(*this, time_, dt);
     }
     inStep_ = false;

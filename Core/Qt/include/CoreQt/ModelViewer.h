@@ -217,7 +217,9 @@ public:
     // 하늘 (기본 켜짐): 하늘색 그라데이션, 구름, 태양 빛무리를 배경에 그린다. 태양 조명이 꺼져 있어도 낮 하늘(구름)을 그린다 (태양 원반 없음). 낮에는 흰 구름, 해 질 녘엔 붉게, 밤엔 어둡게. 기본 켜짐.
     void SetSkyEnabled(bool on);
     bool SkyEnabled() const { return skyOn_; }
-    bool ShadowsActive() const { return shadowActive_; }   // 마지막으로 그린 화면에 그림자 맵을 썼는가 (확인용)
+    bool ShadowsActive() const { return shadowActive_; }
+    int ShadowBakeCount() const { return shadowBakes_; }
+    QString GlInfo() const { return glInfo_; }   // 그리는 그래픽 장치 이름과 OpenGL 버전   // 정적인 것의 그림자를 몇 번 구웠는가 (확인용: 게임 중에는 거의 늘지 않아야 한다)   // 마지막으로 그린 화면에 그림자 맵을 썼는가 (확인용)
     const SunSettings& Sun() const { return sunSettings_; }
     const simul::env::SunState& SunStateNow() const { return sunState_; }   // 지금 설정의 태양 방위/고도/방향
 
@@ -314,13 +316,17 @@ private:
         bool hasVertexColor;
         mutable bool boxOk;              // 아래 경계 상자를 계산했는가 (그림자 범위용, 메시는 바뀌지 않는다)
         mutable float boxLo[3], boxHi[3];  // 이 primitive 의 (base 좌표) 경계 상자
+        bool worldSeen;                 // 그림자: 아래 lastWorld 를 채웠는가
+        float lastWorld[16];            // 그림자: 지난 프레임의 월드 변환 (움직이는지 보려고)
+        long movedFrame;                // 그림자: 마지막으로 움직인 프레임 (0 이면 움직인 적 없음)
+        bool shadowDynamic;             // 그림자: 최근 움직였다 -> 매 프레임 그리는 좁은 맵에 들어간다 (아니면 구워 둔 맵)
         int alphaMode;                  // 재질의 알파 모드 (0 불투명, 1 마스크, 2 블렌드)
         float alphaCutoff;
         QOpenGLBuffer vbo;
         QOpenGLBuffer ibo;
         QOpenGLBuffer evbo;             // extra 를 올린 버퍼
         QSharedPointer<QOpenGLTexture> tex;
-        Item() : link(-1), bvhOk(false), hasVertexColor(false), boxOk(false), alphaMode(0), alphaCutoff(0.5f), vbo(QOpenGLBuffer::VertexBuffer), ibo(QOpenGLBuffer::IndexBuffer), evbo(QOpenGLBuffer::VertexBuffer) {
+        Item() : link(-1), bvhOk(false), hasVertexColor(false), boxOk(false), worldSeen(false), movedFrame(0), shadowDynamic(false), alphaMode(0), alphaCutoff(0.5f), vbo(QOpenGLBuffer::VertexBuffer), ibo(QOpenGLBuffer::IndexBuffer), evbo(QOpenGLBuffer::VertexBuffer) {
             color[0] = color[1] = color[2] = 0.75f;
             color[3] = 1.0f;
             metallic = 0.0f;
@@ -352,9 +358,23 @@ private:
     };
     SunLighting sunLighting() const;
     bool renderShadowMap(const QMatrix4x4& view, const SunLighting& sun);   // 그림자 맵을 그리고 셰이더 uniform 을 채운다. 쓸 수 없으면 false
-    void shadowBounds(QVector3D* center, float* radius) const;             // 그림자를 받고 드리울 모든 불투명 물체의 월드 경계 구
+    static bool castsShadow(const Item& it);                              // 불투명하고 버퍼가 있어 그림자를 드리우는가
+    void itemBox(const Item& it) const;                                    // it.boxLo/boxHi 를 채운다 (한 번만)
+    void shadowBounds(const QMatrix4x4& lightView, bool dynamicOnly, const QVector3D* sphereC, float sphereR, float lo[3], float hi[3], bool* any) const;
+    bool classifyShadowItems();                                            // 움직이는 것/정적인 것을 나눈다. 정적인 것이 바뀌면 true
+    void drawShadowPass(QOpenGLFramebufferObject* fbo, const QMatrix4x4& lightVP, bool dynamicOnly, const QVector3D* sphereC, float sphereR);
     simul::UniquePtr<QOpenGLShaderProgram> shadowProg_;
-    simul::UniquePtr<QOpenGLFramebufferObject> shadowFbo_;
+    simul::UniquePtr<QOpenGLFramebufferObject> shadowFbo_;      // 정적인 것의 그림자 (구워 둠)
+    simul::UniquePtr<QOpenGLFramebufferObject> shadowDynFbo_;   // 움직이는 것의 그림자 (매 프레임, 카메라 둘레)
+    bool shadowStaticOk_ = false;
+    QMatrix4x4 shadowStaticVP_;
+    float shadowStaticTexel_ = 0.0f;
+    QVector3D shadowSunDir_;
+    long shadowFrame_ = 0;
+    size_t shadowItemCount_ = 0;
+    int shadowBakes_ = 0;
+    bool boundsInit_ = false;
+    QString glInfo_;                                   // updateBounds 가 한 번이라도 격자를 만들었는가                                       // 정적 그림자를 구운 횟수 (확인용)
     bool shadows_, shadowActive_;
     bool skyOn_;
     bool sunGuide_;

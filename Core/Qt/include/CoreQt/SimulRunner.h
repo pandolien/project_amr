@@ -36,6 +36,11 @@ public:
     double Rate() const { return 1.0 / dt_; }
     double Dt() const { return dt_; }
     bool Running() const { return engine_->Running(); }
+    // 화면에 맞춰 돌리기 (게임): 자기 타이머로 고정 dt 틱을 내지 않고, Pump() 를 부를 때마다 지난번부터 실제로 흐른 시간만큼 한 틱을 낸다.
+    // 한 프레임에 한 번 부르면 화면 한 장마다 정확히 한 번 움직인다 (고정 dt 는 화면 주기와 어긋나 프레임마다 0, 1, 2 틱이 섞여 버벅인다).
+    void SetFrameDriven(bool on);
+    bool FrameDriven() const { return frameDriven_; }
+    void Pump();
 
 public slots:
     void Start();     // 엔진 Start 후 타이머 시작
@@ -57,6 +62,7 @@ private:
     double dt_;
     qint64 lastMs_;
     double carry_;
+    bool frameDriven_ = false;
 };
 
 #endif  // CORECQT_SIMULRUNNER_H
