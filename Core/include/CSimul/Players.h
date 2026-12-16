@@ -73,8 +73,9 @@ struct Player {
     double blockT;          // game2: 방패 막기 남은 시간 (창병)
     double markT;           // game2: 표식 화살에 맞아 위치가 드러난 남은 시간
     double holdW;           // game2 화면: 팔 층이 얼마나 덮었나 (0 빈손 ~ 1 드는 자세). 들고 내릴 때 0.2 초쯤 섞어 넘어간다
+    double airT, landT;     // game2 점프: 뛰어오른 뒤 지난 시간(공중일 때), 내려앉은 뒤 남은 착지 자세 시간
     double leanAng, lastVf; // game2 화면: 출발·멈춤으로 몸이 앞뒤로 쏠린 각도(라디안, + 앞)와 지난 틱의 앞쪽 속도
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), airT(0), landT(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -187,7 +188,8 @@ class PlayerWorld {
 public:
     static const int kMaxHp = 100;        // 체력
     static const double kRespawnTime() { return 3.0; }   // 쓰러진 뒤 다시 나타나기까지 (s)
-    static const double kJumpSpeed() { return 5.0; }   // 뛰어오르는 속도 (m/s) -> 높이 0.9 m
+    static const double kJumpSpeed() { return 5.0; }
+    static const double kLandTime() { return 0.3; }    // game2 착지 자세 (JumpLand) 길이 (s)   // 뛰어오르는 속도 (m/s) -> 높이 0.9 m
     static const double kGravity() { return 14.0; }    // 중력 가속도 (m/s^2)
     static const int kWeapons = 5;        // 검, 창, 도끼, 유탄 발사기, 테이저건 (뒤의 둘은 적을 쓰러뜨려야 쓸 수 있다)
     static const int kGrenades = 2;       // 적을 쓰러뜨릴 때마다 받는 유탄 수

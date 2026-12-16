@@ -1409,7 +1409,7 @@ public:
         viewer_->setFocus();
         viewer_->setMouseTracking(true);
         QTimer::singleShot(300, this, [this]() { setMouseLook(true); });
-        log_->Info(QString::fromUtf8("game2: 이 창에서 직접 합니다. WASD 이동, Shift 달리기, 마우스로 끌어 시점, F 평타, R 강공격, Space 구르기, Q 회피, 1·2·3 직업"));
+        log_->Info(QString::fromUtf8("game2: 이 창에서 직접 합니다. WASD 이동, Shift 달리기, 마우스로 끌어 시점, F 평타, R 강공격, Space 점프, Q 대시, E/C/V 기술, 1·2·3 직업"));
     }
     // 록온: 앞쪽(카메라가 보는 쪽)에 가까운 상대를 잡아 시점과 몸이 그쪽을 따라가게 한다. Tab / 가운데 클릭으로 잡고 풀고,
     // 잡은 동안 Tab 을 다시 누르면 다음 상대로 바꾼다 (Shift+Tab 또는 가운데 클릭은 풀기). 쓰러지거나 40 m 넘게 멀어지면 풀린다
@@ -1559,7 +1559,7 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격) · 우클릭/R 강공격 · Space/Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병) · E/C/V 기술<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격) · 우클릭/R 강공격 · Space 점프 · Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병) · E/C/V 기술<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
@@ -1642,8 +1642,8 @@ public:
         switch (key) {
             case Qt::Key_F: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActAttack); break;
             case Qt::Key_R: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActHeavy); break;
-            case Qt::Key_Space: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActRoll); break;   // 대시: 누른 방향(없으면 뒤로)
-            case Qt::Key_Q: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActRoll); break;   // Space 와 같이 대시 (구르기·회피는 뺐다)
+            case Qt::Key_Space: cmd("jump %d", kMe); break;   // 점프
+            case Qt::Key_Q: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActRoll); break;   // 대시: 누른 방향(없으면 뒤로)
             case Qt::Key_1: cmd("class %d %d", kMe, 0); break;
             case Qt::Key_2: cmd("class %d %d", kMe, 1); break;
             case Qt::Key_3: cmd("class %d %d", kMe, 2); break;

@@ -298,7 +298,9 @@ PlayerWorld::FighterPose PlayerWorld::PoseOf(int weapon, double swingLeft) {
 bool PlayerWorld::Jump(int id) {
     Player* p = Find(id);
     if (!p || p->dead || p->stun > 0 || p->jumpH > 0 || p->jumpV > 0) return false;   // 공중에서는 다시 못 뛴다
+    if (p->cls >= 0 && p->act != kActNone) return false;                                   // game2: 공격·대시·기술 중에는 못 뛴다
     p->jumpV = kJumpSpeed();
+    p->airT = 0; p->landT = 0;
     return true;
 }
 
@@ -898,6 +900,7 @@ bool PlayerWorld::invulnerable(const Player& p) const {
 
 bool PlayerWorld::Act(int id, int act) {
     Player* p = Find(id);
+    if (p && (p->jumpH > 0 || p->jumpV > 0)) return false;   // 공중에서는 공격·대시·기술을 못 한다 (공중 동작은 아직 없다)
     if (!p || p->dead || p->stun > 0 || p->cls < 0 || act < kActAttack || (act > kActRoll && act < kActSkill1) || act > kActSkill3) return false;
     if (act >= kActSkill1) {   // 기술: 다시 쓰기 시간이 남았으면 못 쓴다. 다른 동작 중에도 못 쓴다
         const int slot = act - kActSkill1;
@@ -1182,7 +1185,10 @@ void PlayerWorld::Step(double dt) {
         if (p.jumpV != 0 || p.jumpH > 0) {   // 점프: 위로 던져 올리고 중력으로 떨어진다 (이동은 공중에서도 그대로)
             p.jumpV -= kGravity() * dt;
             p.jumpH += p.jumpV * dt;
-            if (p.jumpH <= 0) { p.jumpH = 0; p.jumpV = 0; }
+            p.airT += dt;
+            if (p.jumpH <= 0) { p.jumpH = 0; p.jumpV = 0; p.airT = 0; p.landT = kLandTime(); }   // 내려앉으면 잠깐 무릎을 굽혀 받는다
+        } else if (p.landT > 0) {
+            p.landT = p.landT > dt ? p.landT - dt : 0;
         }
         {
             const double zb = p.z - p.jumpH, s = SurfaceAt(p.x, p.y, zb);
@@ -1383,14 +1389,17 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     const bool game2 = p->cls >= 0 && p->cls < PlayerWorld::kClasses && classPuppet_[p->cls].parts > 0;
     const Puppet& pu = game2 ? classPuppet_[p->cls] : puppet_;
     const bool acting = game2 && p->act != PlayerWorld::kActNone && !p->dead;
-    const char* want = acting ? PlayerWorld::ActClip(p->cls, p->act, p->combo, p->twoHand) : ((p->dead || speed < 0.4) ? "Idle" : (speed < 3.5 ? "Walk" : "Run"));
+    // game2 점프: 공중이면 JumpAir 를 뛰어오른 뒤 시간으로, 내려앉은 직후(뛰지 않을 때)는 JumpLand 를 한 번 튼다
+    const bool air = game2 && !acting && !p->dead && (p->jumpH > 0 || p->jumpV > 0);
+    const bool landing = game2 && !acting && !p->dead && !air && p->landT > 0 && speed < 3.5;
+    const char* want = acting ? PlayerWorld::ActClip(p->cls, p->act, p->combo, p->twoHand) : air ? "JumpAir" : landing ? "JumpLand" : ((p->dead || speed < 0.4) ? "Idle" : (speed < 3.5 ? "Walk" : "Run"));
     if (acting) speed = 0;
     const PuppetClip* clip = &pu.clips[0];
     for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == want) clip = &pu.clips[i];
     // game2 8 방향 걸음: 몸 기준 가는 방향(앞 0, 오른쪽 90도, 뒤 180도, 왼쪽 -90도)으로 이웃한 두 동작(앞/뒤/왼/오른)을 섞는다
     const PuppetClip* clip2 = NULL;
     double mix = 0;
-    if (game2 && !acting && !p->dead && speed >= 0.4) {
+    if (game2 && !acting && !air && !landing && !p->dead && speed >= 0.4) {
         const double vs = vx * -cos(p->yaw) + vy * -sin(p->yaw);   // 오른쪽 성분
         const double a = atan2(vs, vf);                              // -pi..pi
         const char* fam = p->run ? "Run" : "Walk";
@@ -1438,6 +1447,8 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     Array<double> pose(static_cast<size_t>(pu.parts) * 7);
     for (int k = 0; k < pu.parts; k++) {
         if (acting) puppetPose(pu, *clip, p->actT, false, k, &pose[static_cast<size_t>(k) * 7]);
+        else if (air) puppetPose(pu, *clip, p->airT, false, k, &pose[static_cast<size_t>(k) * 7]);
+        else if (landing) puppetPose(pu, *clip, PlayerWorld::kLandTime() - p->landT, false, k, &pose[static_cast<size_t>(k) * 7]);
         else puppetPose(pu, *clip, p->animT, true, k, &pose[static_cast<size_t>(k) * 7]);
     }
     if (clip2 && mix > 1e-3) {   // 두 방향 동작을 섞는다

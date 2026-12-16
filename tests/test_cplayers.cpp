@@ -512,6 +512,16 @@ void testGame2Skills() {
     w.Step(0.05);
     check(b->hp < hp && w.TrapCount() == 0, "밟으면 피해를 입고 덫이 사라진다");
     check(PlayerWorld::SkillCooldown(2, 0) > 0 && PlayerWorld::SkillName(1, 1) != 0, "기술 표");
+    // 점프: 동작 중에는 못 뛰고, 공중에서는 공격 못 하고, 내려앉으면 착지 자세 시간
+    for (int i = 0; i < 40; i++) w.Step(0.05);
+    a->act = PlayerWorld::kActNone;
+    check(w.Act(1, PlayerWorld::kActAttack) && !w.Jump(1), "공격 중에는 못 뛴다");
+    for (int i = 0; i < 30; i++) w.Step(0.05);
+    check(w.Jump(1) && !w.Jump(1), "점프 (공중에서 다시 못 뜀)");
+    w.Step(0.05);
+    check(a->jumpH > 0 && a->airT > 0 && !w.Act(1, PlayerWorld::kActAttack), "공중에서는 공격 못 한다");
+    for (int i = 0; i < 40 && a->jumpH > 0; i++) w.Step(0.05);
+    check(a->jumpH == 0 && a->landT > 0, "내려앉으면 착지 자세");
 }
 
 }  // namespace

@@ -311,7 +311,7 @@ function assassinParts() {
 const ASSASSIN_STANCE = {   // 낮게 웅크린 자세, 두 단검을 앞으로
   idleWide: 1.25,   // 서 있을 때 발을 조금 더 넓게
   spine: [-8, 0, 0], head: [6, 0, 0],
-  LArm: [27, 0, -168], LFore: [4, 0, 0], LHand: [10, 0, 0],   // 왼손은 엉덩이 뒤에 붙임
+  LArm: [27, 0, -168], LFore: [4, 0, 0], LHand: [10, 0, 0],   // 왼손: assassinClips 가 열중쉬어(허리 뒤)로 다시 푼다
   RArm: [30, -10, 0], RFore: [65, 0, 0], RHand: [-70, 0, 0],
   LUpLeg: [12, 4, 0], LLeg: [-22, 0, 0], LFoot: [10, 0, 0],
   RUpLeg: [-4, -4, 0], RLeg: [-18, 0, 0], RFoot: [16, 0, 0],
@@ -630,6 +630,7 @@ function gait(S, aL, aR, G, dir) {
     k.LArm = [armL + 2, 5, 0]; k.RArm = [armR + 2, -5, 0];
     k.LFore = [g.elbow + Math.max(0, armL) * 0.5, 0, 0]; k.RFore = [g.elbow + Math.max(0, armR) * 0.5, 0, 0];
     k.LHand = [0, 0, 0];
+    if (S.restL) { k.LArm = S.LArm.slice(); k.LFore = S.LFore.slice(); k.LHand = S.LHand.slice(); }   // 열중쉬어(왼손 허리 뒤)는 걸을 때도 그대로
     k.RHand = [S.levelR ? -(k.RArm[0] + k.RFore[0]) : 0, 0, 0];   // 창·석궁은 흔들려도 앞으로 수평
     const lean = dir === 'F' ? g.lean : dir === 'B' ? (g.backpedal ? g.lean : -g.lean * 0.3) : g.lean * 0.4;
     // 어깨(가슴)는 골반과 반대로 돈다: 왼발이 앞이면 골반 왼쪽이 앞(root z-), 어깨는 오른쪽이 앞(가슴 z+)
@@ -832,7 +833,8 @@ function strikeClip(S, spec, hasBow) {
     }
     for (const s of ['L', 'R']) { solveLeg(P, s, ft[s].a, ft[s].yaw, hasBow); P[s + 'Toe'] = [0, 0, 0]; }
     if (spec.noArms) {   // 팔은 IK 없이 자세에 더하기만 (대시처럼 무기를 쓰지 않는 동작)
-      for (const [j, tr] of [['RArm', spec.armR], ['LArm', spec.armL], ['RFore', spec.foreR], ['LFore', spec.foreL]]) if (tr) { const d = track(tr, t); P[j] = P[j].map((v, k) => v + d[k]); }
+      for (const [j, tr] of [['RArm', spec.armR], ['LArm', spec.armL], ['RFore', spec.foreR], ['LFore', spec.foreL]]) if (tr && !(S.restL && j[0] === 'L')) {   // (열중쉬어 왼팔은 그대로)
+        const d = track(tr, t); P[j] = P[j].map((v, k) => v + d[k]); }
     } else {
       // 손: 땅 기준 궤적도 게임이 밀어 준 만큼 뒤로 (몸과 같이 간다: 손 궤적은 몸 기준으로 쓴다)
       const H = track(spec.hand, t);
@@ -889,11 +891,40 @@ function dashClip(S, dir, extra) {   // extra: 손 궤적 등 덧붙일 것 (뒤
     armR: [[0, [0, 0, 0]], [0.14, [swing, -out, 0]], [0.32, [swing * 0.5, -out * 0.6, 0]], [0.45, [0, 0, 0]]],
     armL: [[0, [0, 0, 0]], [0.14, [swing * 0.8, out, 0]], [0.32, [swing * 0.4, out * 0.6, 0]], [0.45, [0, 0, 0]]], ...(extra || {}) });
 }
+// ---- 점프 (Space): 게임이 몸 전체를 띄우므로(0.9 m, 약 1 초) 동작은 제자리에서 다리를 접고 펴는 것만 한다.
+//   JumpAir 는 뛰어오른 뒤 지난 시간으로 재생(차고 오름 → 무릎 당김 → 내려올 때 다리를 펴 땅을 찾음), JumpLand 는 내려앉아 무릎으로 받는 0.3 초
+function jumpClips(S, hasBow) {
+  const L0 = [-0.13, 0.02, 0, 8], R0 = [0.13, -0.02, 0, -8];
+  const f = (b, dy, lift) => [b[0], b[1] + dy, lift, b[3]];
+  const k = S.levelR ? 0.25 : 1;   // 창·석궁을 든 오른팔은 조금만 (무기가 하늘로 들리지 않게)
+  const sc = (tr) => tr.map(([t, v]) => [t, v.map((x) => x * k)]);
+  const air = strikeClip(S, { len: 1.0, noArms: true, ...flat0,
+    feet: { L: [[0, f(L0, 0, 0)], [0.08, f(L0, 0.02, 0.06)], [0.3, f(L0, 0.12, 0.34)], [0.55, f(L0, 0.1, 0.3)], [0.85, f(L0, 0.04, 0.06)], [1.0, f(L0, 0.02, 0.02)]],
+            R: [[0, f(R0, 0, 0)], [0.1, f(R0, -0.04, 0.1)], [0.32, f(R0, -0.08, 0.26)], [0.55, f(R0, -0.06, 0.24)], [0.85, f(R0, -0.02, 0.05)], [1.0, f(R0, -0.02, 0.02)]] },
+    lean: [[0, 4], [0.3, 10], [0.6, 6], [1.0, 2]],
+    armR: sc([[0, [30, -6, 0]], [0.12, [38, -14, 0]], [0.4, [20, -26, 0]], [0.8, [16, -22, 0]], [1.0, [10, -14, 0]]]),
+    armL: [[0, [30, 6, 0]], [0.12, [38, 14, 0]], [0.4, [20, 26, 0]], [0.8, [16, 22, 0]], [1.0, [10, 14, 0]]],
+    foreR: sc([[0, [10, 0, 0]], [0.4, [20, 0, 0]], [1.0, [10, 0, 0]]]), foreL: [[0, [10, 0, 0]], [0.4, [20, 0, 0]], [1.0, [10, 0, 0]]] }, hasBow);
+  const land = strikeClip(S, { len: 0.3, noArms: true, feet: { L: [[0, L0]], R: [[0, R0]] },
+    shift: [[0, [0, 0, 0]]], yaw: [[0, 0]], twist: [[0, 0]],
+    drop: [[0, -0.03], [0.08, -0.15], [0.18, -0.1], [0.3, 0]], lean: [[0, 4], [0.08, 14], [0.3, 0]],
+    armR: [[0, [10 * k, -14 * k, 0]], [0.08, [24 * k, -24 * k, 0]], [0.3, [0, 0, 0]]], armL: [[0, [10, 14, 0]], [0.08, [24, 24, 0]], [0.3, [0, 0, 0]]] }, hasBow);
+  return { JumpAir: air, JumpLand: land };
+}
 // 기술 동작에서 발을 그 자리에 두는 발 표 (오른발 R, 왼발 L: [x, y, 들림, 방위])
 const stay = (L, R) => ({ L: [[0, L]], R: [[0, R]] });
 const flat0 = { shift: [[0, [0, 0, 0]]], yaw: [[0, 0]], twist: [[0, 0]], lean: [[0, 0]], drop: [[0, 0]] };
 // ---- 캐릭터별 공격
+// 열중쉬어: 왼손 손목을 허리 뒤 가운데(골반 기준 aim)에 대고 팔꿈치는 옆뒤로. 자세 값은 IK 로 풀어 stance 에 넣는다
+function restBehindBack(S, aim) {
+  const P = fullPose(S, {});
+  const W = worldPoses(localPoses(P, false), J), Q = W.hips.q;
+  solveArm(P, 'L', add(W.hips.t, qRot(Q, aim)), qRot(Q, [-1, -0.7, 0.1]), false);
+  S.LArm = P.LArm; S.LFore = P.LFore; S.restL = true;
+  S.LHand = process.env.LH ? JSON.parse(process.env.LH) : [0, 0, 0];
+}
 function assassinClips(S) {
+  restBehindBack(S, process.env.LB ? JSON.parse(process.env.LB) : [0.02, -0.2, 0.1]);
   const c = locomotion(S, [1, 1]);
   // 평타 2연타 (엘든링 단검처럼 짧고 빠르게): 준비 동작은 짧게, 골반이 먼저 돌고 가슴·어깨·팔이 차례로 따라오며 손목으로 채찍처럼 벤다.
   //   칠 때마다 오른발이 반 걸음 미끄러져 들어가고 왼발이 따라 붙는다 (게임이 앞으로 0.3 m 밀어 준다). 0.5 초, 0.19 초에 날이 몸 앞을 지난다
@@ -1130,7 +1161,7 @@ function archerClips(S) {
     lhand: [[0, [-0.3, 0.12, 0.9]], [0.12, [0.08, 0.32, 1.28]], [0.3, [0.08, 0.3, 1.3]], [0.45, [-0.3, 0.12, 0.9]]], lpole: [[0, [-0.6, -0.4, -0.6]]] });
   return c;
 }
-const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'DashF', 'DashB', 'DashL', 'DashR', 'DashAttack', 'HeavyAttack', 'Attack_2H', 'DashAttack_2H', 'HeavyAttack_2H', 'Skill_Stealth', 'Skill_Blink', 'Skill_Throw', 'Skill_Push', 'Skill_Block', 'Skill_Javelin', 'Skill_Mark', 'Skill_Trap', 'Skill_BackShot', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack', 'Hold2_Spear2H', 'HoldL_Block'];
+const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'DashF', 'DashB', 'DashL', 'DashR', 'DashAttack', 'HeavyAttack', 'JumpAir', 'JumpLand', 'Attack_2H', 'DashAttack_2H', 'HeavyAttack_2H', 'Skill_Stealth', 'Skill_Blink', 'Skill_Throw', 'Skill_Push', 'Skill_Block', 'Skill_Javelin', 'Skill_Mark', 'Skill_Trap', 'Skill_BackShot', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack', 'Hold2_Spear2H', 'HoldL_Block'];
 const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n])).filter((n) => clips[n]);
 
 // ---------------------------------------------------------------- 발 고정 (기구학): 공격·서기·회피 동작을 깔끔하게
@@ -1398,6 +1429,7 @@ const edits = fs.existsSync(EDIT_FILE) ? JSON.parse(fs.readFileSync(EDIT_FILE, '
 const animKeys = { channels: CH, joints: J, parent: PARENT, off: OFF, bowBack: BOW_BACK, bowInHand: BOW_IN_HAND, chars: {} };
 function build(name, parts, stance, clips) {
   parts = splitTorso(parts);
+  if (name !== 'base') Object.assign(clips, jumpClips(stance, !!parts.GreatBow));
   const ed = edits[name] || {};
   for (const cn of Object.keys(ed)) { clips[cn] = ed[cn]; console.log('  고친 동작 적용: ' + name + ' ' + cn); }
   // 걷기·뛰기 말고는 키 사이를 곡선으로 잇고(뚝뚝 멈추지 않게), 발을 땅에 고정한다 (기구학)
