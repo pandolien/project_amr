@@ -699,43 +699,180 @@ function rollAttack(S, strikeKeys, len) {
   return { len: 0.55 + len, keys: k };
 }
 
+// ---------------------------------------------------------------- 공격 만들기 (손 궤적 + 팔 IK + 골반→가슴 순서 회전 + 발 디딤)
+//   손(손목)이 지나갈 길과 날 방향을 먼저 정하고, 팔 각도는 그 손 위치에 맞춰 2 마디 IK 로 푼다 (팔꿈치 방향은 pole).
+//   몸통은 골반이 먼저 돌고 가슴이 조금 늦게 따라온다 (키 시각을 어긋나게 줘서). 발은 땅 기준 자리를 정해 두고 다리 IK 로 딛는다.
+//   게임은 공격하는 동안 캐릭터를 앞으로 dist 만큼 밀어 준다 (Players.cpp: 진행 u(2-u)). 그래서 땅에 붙은 발은 동작 안에서 그만큼 뒤로 가야 미끄러지지 않는다.
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const nrm = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+const scl = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+function qBasis(x, y, z) {   // 열이 x, y, z 인 회전 행렬 → 사원수
+  const m00 = x[0], m11 = y[1], m22 = z[2], tr = m00 + m11 + m22;
+  let q;
+  if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; q = [(y[2] - z[1]) / s, (z[0] - x[2]) / s, (x[1] - y[0]) / s, 0.25 * s]; }
+  else if (m00 > m11 && m00 > m22) { const s = Math.sqrt(1 + m00 - m11 - m22) * 2; q = [0.25 * s, (y[0] + x[1]) / s, (z[0] + x[2]) / s, (y[2] - z[1]) / s]; }
+  else if (m11 > m22) { const s = Math.sqrt(1 + m11 - m00 - m22) * 2; q = [(y[0] + x[1]) / s, 0.25 * s, (z[1] + y[2]) / s, (z[0] - x[2]) / s]; }
+  else { const s = Math.sqrt(1 + m22 - m00 - m11) * 2; q = [(z[0] + x[2]) / s, (z[1] + y[2]) / s, 0.25 * s, (x[1] - y[0]) / s]; }
+  return qNorm(q);
+}
+function qTwo(u1, u2, w1, w2) {   // u1→w1 로 보내고, u2 는 w2 쪽으로 (두 벡터 짝 맞추기)
+  const a1 = nrm(u1), a2 = nrm(sub(u2, scl(a1, dot(u2, a1)))), b1 = nrm(w1), b2 = nrm(sub(w2, scl(b1, dot(w2, b1))));
+  return qMul(qBasis(b1, b2, crs(b1, b2)), qInv(qBasis(a1, a2, crs(a1, a2))));
+}
+// 키를 지나는 곡선 (Catmull-Rom, 처음·끝은 멈춤). pts: [[t, 값 또는 배열], ...]
+function track(pts, t) {
+  const n = pts.length;
+  if (t <= pts[0][0]) return pts[0][1];
+  if (t >= pts[n - 1][0]) return pts[n - 1][1];
+  let i = 0; while (i < n - 2 && t > pts[i + 1][0]) i++;
+  const [t1, p1] = pts[i], [t2, p2] = pts[i + 1], h = t2 - t1, u = (t - t1) / h;
+  const tan = (k, j) => {
+    if (k <= 0 || k >= n - 1) return null;
+    const [ta, pa] = pts[k - 1], [tb, pb] = pts[k + 1];
+    return (j === undefined ? (pb - pa) : (pb[j] - pa[j])) / (tb - ta);
+  };
+  const one = (j) => {
+    const v1 = j === undefined ? p1 : p1[j], v2 = j === undefined ? p2 : p2[j];
+    return hermite(v1, v2, tan(i, j) || 0, tan(i + 1, j) || 0, h, u);
+  };
+  return Array.isArray(p1) ? p1.map((_, j) => one(j)) : one();
+}
+// 키마다 멈추는 곡선 (발: 딛고 있는 동안 움직이지 않게). 들림(2번)은 구간 가운데서 가장 높게
+function holdTrack(pts, t) {
+  if (t <= pts[0][0]) return pts[0][1];
+  for (let i = 0; i + 1 < pts.length; i++) if (t <= pts[i + 1][0]) {
+    const [t1, a] = pts[i], [t2, b] = pts[i + 1], u = (t - t1) / (t2 - t1), e = smooth(u);
+    return a.map((v, k) => (k === 2 ? lerp(v, b[k], e) + (b[4] || 0) * Math.sin(Math.PI * u) : lerp(v, b[k], e)));
+  }
+  return pts[pts.length - 1][1];
+}
+const UARM = 0.27, FARM = 0.25;
+function solveArm(P, s, H, pole, hasBow) {   // 손목을 땅 기준 H 에 (팔꿈치는 pole 쪽으로)
+  for (let it = 0; it < 3; it++) {
+    const W = worldPoses(localPoses(P, hasBow), J), Qc = W.chest.q;
+    const v = qRot(qInv(Qc), sub(H, W[s + 'Arm'].t));
+    const d = Math.max(0.08, Math.min(Math.hypot(v[0], v[1], v[2]), (UARM + FARM) * 0.998));
+    const k = Math.acos(Math.max(-1, Math.min(1, (d * d - UARM * UARM - FARM * FARM) / (2 * UARM * FARM))));
+    const hl = [0, FARM * Math.sin(k), -UARM - FARM * Math.cos(k)];
+    P[s + 'Arm'] = qToEuler(qTwo(hl, [0, -1, 0], v, qRot(qInv(Qc), pole)));
+    P[s + 'Fore'] = [k / D2R, 0, 0];
+  }
+}
+function setHand(P, s, blade, edge, hasBow, prevQ) {   // 손 +y = 날 방향, 손 ±x = 날이 나가는 쪽 (부호는 앞 장면과 가까운 쪽)
+  const W = worldPoses(localPoses(P, hasBow), J), Qf = W[s + 'Fore'].q;
+  const qa = qTwo([0, 1, 0], [1, 0, 0], blade, edge), qb = qTwo([0, 1, 0], [-1, 0, 0], blade, edge);
+  const near = (q) => Math.abs(dot4(q, prevQ));
+  const q = near(qa) >= near(qb) ? qa : qb;
+  P[s + 'Hand'] = qToEuler(qMul(qInv(Qf), q));
+  return q;
+}
+const dot4 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+// spec: len, dist (게임이 밀어 주는 거리), feet: { L: [[t, [x, y, 들림], 방위도]], R: ... } (땅 기준, 시작 자리 0),
+//   yaw / twist / lean / bend / drop / shift(골반 앞뒤 y, 좌우 x): [[t, 값]] , hand: [[t, [x, y, z]]] (땅 기준 손목), tilt: [[t, 날 들림]], pole, head
+function strikeClip(S, spec, hasBow) {
+  const F = 60, n = Math.round(spec.len * F), dt = spec.len / n, keys = [];
+  const D = (t) => {   // 게임이 밀어 준 거리 (Players.cpp stepAct 와 같은 식: move 구간이 있으면 그 사이 smoothstep, 없으면 u(2-u))
+    if (spec.move) { const u = Math.max(0, Math.min(1, (t - spec.move[0]) / (spec.move[1] - spec.move[0]))); return (spec.dist || 0) * smooth(u); }
+    const u = Math.min(1, t / spec.len); return (spec.dist || 0) * u * (2 - u);
+  };
+  const W0 = worldPoses(localPoses(fullPose(S, {}), hasBow), J);
+  let prevQ = qNorm(W0.RHand.q), prevEdge = [1, 0, 0], prevH = null;
+  for (let i = 0; i <= n; i++) {
+    const t = i * dt, P = fullPose(S, {}), d = D(t);
+    const yaw = track(spec.yaw, t), tw = track(spec.twist, t);
+    P.root = [0, track(spec.roll || [[0, 0]], t), yaw];
+    const sh = track(spec.shift, t);
+    P.rootT = [sh[0], sh[1], (S.rootT || [0, 0, 0])[2] + track(spec.drop, t)];
+    P.spine = [(S.spine || [0, 0, 0])[0] + track(spec.lean, t), track(spec.bend || [[0, 0]], t), tw];
+    P.head = [(S.head || [0, 0, 0])[0] - 0.5 * track(spec.lean, t), 0, -(yaw + tw) * (spec.headFollow === undefined ? 0.75 : spec.headFollow)];
+    if (spec.left) { const l = track(spec.left, t); P.LArm = l[0]; P.LFore = l[1]; P.LHand = l[2]; }
+    // 발: 땅 기준 자리 - 게임이 밀어 준 거리 (동작 안에서 본 자리)
+    const ft = {};
+    for (const s of ['L', 'R']) {
+      const f = holdTrack(spec.feet[s], t);   // [x, y, 들림, 방위(도)]
+      ft[s] = { a: [f[0], f[1] - d, ANK + Math.max(0, f[2])], yaw: f[3] * D2R };
+    }
+    // 다리가 닿도록 골반을 낮춘다
+    for (let it = 0; it < 3; it++) {
+      const W = worldPoses(localPoses(P, hasBow), J);
+      let drop = 0;
+      for (const s of ['L', 'R']) {
+        const A = ft[s].a, hj = W[s + 'UpLeg'].t, R = (LEG_T + LEG_S) * 0.99;
+        const hx = A[0] - hj[0], hy = A[1] - hj[1], hz2 = R * R - hx * hx - hy * hy;
+        const maxZ = A[2] + (hz2 > 0 ? Math.sqrt(hz2) : 0);
+        drop = Math.max(drop, hj[2] - maxZ);
+      }
+      if (drop <= 1e-4) break;
+      P.rootT[2] -= drop;
+    }
+    for (const s of ['L', 'R']) { solveLeg(P, s, ft[s].a, ft[s].yaw, hasBow); P[s + 'Toe'] = [0, 0, 0]; }
+    // 손: 땅 기준 궤적도 게임이 밀어 준 만큼 뒤로 (몸과 같이 간다: 손 궤적은 몸 기준으로 쓴다)
+    const H = track(spec.hand, t);
+    const pole = spec.pole ? track(spec.pole, t) : [0.3, -0.3, -1];
+    solveArm(P, 'R', H, pole, hasBow);
+    // 날 방향: 가슴 축에서 손 쪽으로 (팔과 같은 방향으로 뻗음) + 들림, 날이 나가는 쪽 = 손이 움직이는 방향
+    const Wn = worldPoses(localPoses(P, hasBow), J);
+    let blade;
+    if (spec.blade) blade = nrm(track(spec.blade, t));
+    else { const c = Wn.chest.t, r = nrm([H[0] - c[0], H[1] - c[1], 0]), tl = track(spec.tilt || [[0, 0.2]], t); blade = nrm([r[0], r[1], tl]); }
+    const H2 = track(spec.hand, Math.min(spec.len, t + dt));
+    let edge = prevH ? sub(H2, prevH) : prevEdge;
+    if (Math.hypot(edge[0], edge[1], edge[2]) < 1e-3) edge = prevEdge; else edge = nrm(edge);
+    if (Math.abs(dot(edge, blade)) > 0.95) edge = prevEdge;
+    prevEdge = edge; prevH = H;
+    prevQ = setHand(P, 'R', blade, edge, hasBow, prevQ);
+    keys.push([t, P]);
+  }
+  return { len: spec.len, linear: true, solved: true, keys };
+}
+
 // ---- 캐릭터별 공격
 function assassinClips(S) {
   const c = locomotion(S, [1, 1]);
-  // 공격 2 연타 (오른손 단검 하나, 왼손은 허리 뒤에 그대로)
-  const guard = {};
-  // 오른손 기준: 안쪽 = 몸 앞을 가로질러 왼쪽, 바깥쪽 = 오른쪽
-  const inW = plus(S, { ...guard, spine: [0, 0, 35], RArm: [45, 50, 0], RFore: [10, 0, 0], RHand: [-20, 0, 0] });   // 안쪽으로 당겨 모은 자세
-  const outH = plus(S, { ...guard, spine: [-4, 0, -40], RArm: [60, -60, 0], RFore: [-50, 0, 0], RHand: [10, 0, 0], RUpLeg: [10, 0, 0] });   // 바깥쪽 끝
-  const inH = plus(S, { ...guard, spine: [-4, 0, 38], RArm: [58, 55, 0], RFore: [-45, 0, 0], RHand: [10, 0, 0], LUpLeg: [10, 0, 0] });   // 안쪽 끝
-  //   1타: 안쪽에서 바깥쪽으로 베기 (팔을 몸 앞으로 모았다가 오른쪽으로 펼치며 벰)
-  c.Attack1 = { len: 0.5, keys: [[0, {}], [0.12, inW], [0.24, outH], [0.32, outH], [0.5, {}]] };
-  //   2타: 바깥쪽에서 안쪽으로 되돌려 베기 (1타 끝 자세에서 시작)
-  c.Attack2 = { len: 0.5, keys: [[0, {}], [0.1, outH], [0.24, inH], [0.32, inH], [0.5, {}]] };
-  // 대시 공격: 낮게 뛰어들며 단검으로 찌르기
+  // 평타 2연타 (엘든링 단검처럼 짧고 빠르게): 준비 동작은 짧게, 골반이 먼저 돌고 가슴·어깨·팔이 차례로 따라오며 손목으로 채찍처럼 벤다.
+  //   칠 때마다 오른발이 반 걸음 미끄러져 들어가고 왼발이 따라 붙는다 (게임이 앞으로 0.3 m 밀어 준다). 0.5 초, 0.19 초에 날이 몸 앞을 지난다
+  const GUARD = [0.12, 0.36, 1.12];
+  const stepIn = { L: [[0, [-0.13, 0, 0, 14]], [0.22, [-0.13, 0, 0, 14]], [0.36, [-0.13, 0.3, 0, 12, 0.05]], [0.5, [-0.13, 0.3, 0, 12]]],
+    R: [[0, [0.14, -0.02, 0, -12]], [0.06, [0.14, -0.02, 0, -12]], [0.18, [0.15, 0.3, 0, -8, 0.05]], [0.5, [0.14, 0.28, 0, -12]]] };
+  const hitBody = { drop: [[0, 0], [0.08, -0.02], [0.2, -0.07], [0.32, -0.06], [0.5, 0]], lean: [[0, 0], [0.08, -2], [0.2, -12], [0.5, 0]],
+    shift: [[0, [0, 0, 0]], [0.08, [0, -0.03, 0]], [0.2, [0.02, 0.05, 0]], [0.5, [0, 0, 0]]] };
+  //   1타: 안쪽(왼쪽 어깨 앞)에서 바깥쪽(오른쪽)으로 손등 베기
+  c.Attack1 = strikeClip(S, { len: 0.5, dist: 0.3, move: [0.06, 0.3], feet: stepIn, ...hitBody,
+    hand: [[0, GUARD], [0.08, [-0.18, 0.3, 1.24]], [0.14, [-0.1, 0.52, 1.2]], [0.19, [0.12, 0.64, 1.15]], [0.24, [0.42, 0.48, 1.08]], [0.3, [0.52, 0.22, 1.02]], [0.5, GUARD]],
+    yaw: [[0, 0], [0.08, 22], [0.15, 12], [0.22, -12], [0.3, -20], [0.5, 0]], twist: [[0, 0], [0.08, 14], [0.15, 14], [0.21, -6], [0.3, -18], [0.5, 0]],
+    tilt: [[0, 0.3], [0.08, 0.4], [0.19, 0.05], [0.3, -0.1], [0.5, 0.3]],
+    pole: [[0, [0.2, -0.2, -1]], [0.08, [0.4, 0.3, -1]], [0.2, [0, -0.2, -1]], [0.5, [0.2, -0.2, -1]]] });
+  //   2타: 바깥쪽(오른쪽)에서 안쪽(왼쪽)으로 되돌려 베기
+  c.Attack2 = strikeClip(S, { len: 0.5, dist: 0.3, move: [0.06, 0.3], feet: stepIn, ...hitBody,
+    hand: [[0, GUARD], [0.08, [0.46, 0.2, 1.22]], [0.14, [0.4, 0.5, 1.18]], [0.19, [0.08, 0.66, 1.12]], [0.24, [-0.24, 0.5, 1.06]], [0.31, [-0.3, 0.25, 1.02]], [0.5, GUARD]],
+    yaw: [[0, 0], [0.08, -22], [0.15, -10], [0.22, 16], [0.3, 26], [0.5, 0]], twist: [[0, 0], [0.08, -16], [0.15, -14], [0.21, 8], [0.3, 20], [0.5, 0]],
+    tilt: [[0, 0.3], [0.08, 0.45], [0.19, 0.05], [0.3, -0.1], [0.5, 0.3]],
+    pole: [[0, [0.2, -0.2, -1]], [0.08, [0.6, -0.2, -0.6]], [0.2, [0.2, -0.3, -1]], [0.3, [-0.2, -0.2, -1]], [0.5, [0.2, -0.2, -1]]] });
+  // 구르기 공격 끝 자세: 낮게 뛰어들며 단검으로 찌르기
   const lunge = plus(S, { rootT: [0, 0, -0.18], spine: [-28, 0, 0], head: [-14, 0, 0], LUpLeg: [60, 4, 0], LLeg: [-70, 0, 0], RUpLeg: [-30, -4, 0], RLeg: [-20, 0, 0], RFoot: [30, 0, 0],
     LArm: [100, -10, 0], LFore: [0, 0, 0], LHand: [-30, 0, 0], RArm: [100, 10, 0], RFore: [0, 0, 0], RHand: [-90, 0, 0] });
-  // 대시 공격 = 1타 베기 + 앞으로 크게 내딛는 다리 (오른발을 앞으로 뻗어 딛고, 왼발은 뒤로 쭉)
-  const legsGo = { root: [0, 0, 15], rootT: [0, 0, -0.1], LUpLeg: [-20, 4, 0], LLeg: [-60, 0, 0], RUpLeg: [60, -4, 0], RLeg: [-25, 0, 0], RFoot: [-15, 0, 0], LFoot: [20, 0, 0] };
-  const legsLand = { root: [0, 0, 15], rootT: [0, 0, -0.27], LUpLeg: [-45, 4, 0], LLeg: [-10, 0, 0], LFoot: [45, 0, 0], RUpLeg: [78, -4, 0], RLeg: [-78, 0, 0], RFoot: [0, 0, 0] };
-  const leanIn = { spine: [-18, 0, 0], head: [-8, 0, 0] };
-  // 몸을 숙이고 두 걸음 빠르게 달려 들어가(앞으로 약 1.8 m) 마지막에 크게 내디디며 1타 베기, 그 자리에서 자세를 되찾음
-  //   (이 동작만 앞으로 가는 거리를 몸에 담았다. 게임에서 쓸 때는 rootT 의 앞쪽 이동을 빼고 캐릭터를 그만큼 옮기면 된다)
-  const dashLean = { spine: [-30, 0, 0], head: [-14, 0, 0], root: [0, 0, 0], LArm: [-30, 10, 0], LFore: [40, 0, 0], RArm: [10, -20, 0], RFore: [60, 0, 0], RHand: [-70, 0, 0] };
-  const stepR = { ...dashLean, rootT: [0, 0.35, -0.12], RUpLeg: [55, 0, 0], RLeg: [-35, 0, 0], RFoot: [0, 0, 0], LUpLeg: [-35, 0, 0], LLeg: [-60, 0, 0], LFoot: [20, 0, 0] };
-  const stepL = { ...dashLean, rootT: [0, 0.9, -0.08], LUpLeg: [55, 0, 0], LLeg: [-35, 0, 0], LFoot: [0, 0, 0], RUpLeg: [-35, 0, 0], RLeg: [-70, 0, 0], RFoot: [20, 0, 0], LArm: [30, 10, 0], RArm: [-20, -20, 0] };
-  const fwd = (pose, y) => ({ ...pose, rootT: [pose.rootT[0], y, pose.rootT[2]] });
-  const hit = { ...outH, ...legsLand, spine: [outH.spine[0] - 18, 0, outH.spine[2]], head: leanIn.head };
-  c.DashAttack = { len: 1.0, keys: [[0, {}],
-    [0.1, { ...dashLean, rootT: [0, 0.05, -0.1], LUpLeg: [10, 0, 0], RUpLeg: [-20, 0, 0], LLeg: [-40, 0, 0], RLeg: [-30, 0, 0] }],
-    [0.2, stepR], [0.3, stepL],
-    [0.38, fwd({ ...inW, ...legsGo, spine: [inW.spine[0] - 20, 0, inW.spine[2]] }, 1.35)],
-    [0.48, fwd(hit, 1.8)], [0.68, fwd(hit, 1.85)],
-    [1.0, { rootT: [0, 1.85, -0.04] }]] };
-  // 강공격: 두 팔을 벌리고 한 바퀴 회전 베기
-  const spinArms = { LArm: [80, 70, 0], LFore: [10, 0, 0], LHand: [-60, 0, 0], RArm: [80, -70, 0], RFore: [10, 0, 0], RHand: [-90, 0, 0], spine: [-12, 0, 0] };
-  c.HeavyAttack = { len: 1.1, keys: [[0, {}], [0.25, plus(S, { rootT: [0, 0, -0.16], spine: [-20, 0, 35], LArm: [40, 40, 0], RArm: [40, -40, 0], LLeg: [-50, 0, 0], RLeg: [-50, 0, 0] })],
-    [0.45, plus(S, { ...spinArms, root: [0, 0, -180], rootT: [0, 0, 0.05] })], [0.65, plus(S, { ...spinArms, root: [0, 0, -360], rootT: [0, 0, -0.05] })], [0.85, plus(S, { root: [0, 0, -360], spine: [-6, 0, 0] })], [1.1, { root: [0, 0, -360] }]] };
+  // 대시 공격 (0.8 초, 게임이 1.8 m 밀어 줌): 달려오던 힘 그대로 오른발을 멀리 내디디며 낮게 깊이 찌르고, 왼발이 따라와 선다
+  c.DashAttack = strikeClip(S, { len: 0.8, dist: 1.8,
+    feet: { R: [[0, [0.14, -0.02, 0, -12]], [0.04, [0.14, 0.05, 0, -12]], [0.3, [0.16, 1.45, 0, -6, 0.12]], [0.6, [0.16, 1.45, 0, -6]], [0.8, [0.14, 1.78, 0, -12, 0.05]]],
+      L: [[0, [-0.13, 0, 0, 14]], [0.18, [-0.13, 0.2, 0, 14]], [0.42, [-0.14, 1.15, 0, 18, 0.06]], [0.55, [-0.14, 1.15, 0, 18]], [0.74, [-0.13, 1.8, 0, 14, 0.05]], [0.8, [-0.13, 1.8, 0, 14]]] },
+    drop: [[0, -0.02], [0.15, -0.06], [0.34, -0.2], [0.55, -0.18], [0.8, 0]], lean: [[0, -10], [0.2, -18], [0.36, -30], [0.55, -24], [0.8, 0]],
+    shift: [[0, [0, 0, 0]], [0.36, [0.02, 0.12, 0]], [0.6, [0, 0.05, 0]], [0.8, [0, 0, 0]]],
+    yaw: [[0, 0], [0.18, -18], [0.36, 22], [0.55, 18], [0.8, 0]], twist: [[0, 0], [0.2, -12], [0.36, 12], [0.55, 10], [0.8, 0]],
+    hand: [[0, GUARD], [0.2, [0.24, 0.02, 1.02]], [0.27, [0.16, 0.45, 1.0]], [0.34, [0.07, 1.0, 0.98]], [0.42, [0.06, 1.0, 0.98]], [0.55, [0.08, 0.8, 1.02]], [0.8, GUARD]],
+    blade: [[0, [0, 1, 0.3]], [0.2, [0, 1, 0.05]], [0.36, [0, 1, -0.12]], [0.55, [0, 1, -0.1]], [0.8, [0, 1, 0.3]]],
+    pole: [[0, [0.2, -0.2, -1]], [0.2, [0.3, -0.5, -0.6]], [0.36, [0.6, -0.2, -1]], [0.8, [0.2, -0.2, -1]]] });
+  // 강공격 (1.0 초, 게임이 1.2 m 밀어 줌): 몸을 낮추고 단검을 오른 허리로 당겼다가(힘 모으기) 크게 한 걸음 뛰어들며 깊게 찌른다. 찌른 채 잠깐 멈췄다 돌아온다
+  c.HeavyAttack = strikeClip(S, { len: 1.0, dist: 1.0, move: [0.34, 0.62],
+    feet: { R: [[0, [0.14, -0.02, 0, -12]], [0.36, [0.14, -0.02, 0, -12]], [0.54, [0.16, 1.28, 0, -6, 0.1]], [0.78, [0.16, 1.28, 0, -6]], [0.95, [0.14, 0.98, 0, -12, 0.04]], [1.0, [0.14, 0.98, 0, -12]]],
+      L: [[0, [-0.13, 0, 0, 14]], [0.12, [-0.15, -0.12, 0, 22, 0.03]], [0.44, [-0.15, -0.12, 0, 22]], [0.62, [-0.14, 0.6, 0, 20, 0.06]], [0.8, [-0.14, 0.6, 0, 20]], [0.97, [-0.13, 1.0, 0, 14, 0.05]], [1.0, [-0.13, 1.0, 0, 14]]] },
+    drop: [[0, 0], [0.3, -0.14], [0.42, -0.15], [0.56, -0.2], [0.74, -0.18], [1.0, 0]], lean: [[0, 0], [0.3, -12], [0.42, -10], [0.56, -24], [0.74, -22], [1.0, 0]],
+    shift: [[0, [0, 0, 0]], [0.3, [0, -0.06, 0]], [0.56, [0.02, 0.1, 0]], [0.75, [0, 0.08, 0]], [1.0, [0, 0, 0]]],
+    yaw: [[0, 0], [0.3, -22], [0.42, -24], [0.56, 20], [0.74, 18], [1.0, 0]], twist: [[0, 0], [0.3, -12], [0.45, -14], [0.57, 14], [0.74, 12], [1.0, 0]],
+    hand: [[0, GUARD], [0.3, [0.27, -0.02, 1.04]], [0.42, [0.28, -0.04, 1.02]], [0.5, [0.18, 0.45, 1.06]], [0.56, [0.06, 1.05, 1.08]], [0.64, [0.05, 1.05, 1.08]], [0.76, [0.07, 0.92, 1.1]], [1.0, GUARD]],
+    blade: [[0, [0, 1, 0.3]], [0.3, [0.05, 1, 0.1]], [0.42, [0.05, 1, 0.1]], [0.56, [0, 1, -0.04]], [0.76, [0, 1, 0]], [1.0, [0, 1, 0.3]]],
+    pole: [[0, [0.2, -0.2, -1]], [0.3, [0.5, -0.5, -0.6]], [0.56, [0.7, -0.2, -0.7]], [1.0, [0.2, -0.2, -1]]] });
   c.Dodge = dodge(S); c.Roll = roll(S);
   c.RollAttack = rollAttack(S, [[0, lunge], [0.2, lunge], [0.4, {}]], 0.4);
   return c;
@@ -1054,6 +1191,7 @@ function build(name, parts, stance, clips) {
   for (const cn of clipNames(clips)) {
     if (/^(Walk|Run)/.test(cn)) continue;
     const c = clips[cn];
+    if (c.solved) continue;   // 이미 다리·팔 IK 로 푼 동작 (strikeClip)
     if (!c.interp && !c.linear && !ed[cn]) c.interp = 'spline';
     if (/^(Attack|HeavyAttack)/.test(cn) && !ed[cn]) hipDrive(c, stance);
     clips[cn] = plantFeet(c, stance, !!parts.GreatBow);

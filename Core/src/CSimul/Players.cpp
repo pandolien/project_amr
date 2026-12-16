@@ -770,13 +770,13 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
     //  길이, 판정 시각(-1 없음), 가는 거리, 닿는 거리, 앞쪽 cos, 피해, 무적 시작, 무적 끝
     static const ActSpec kNone = {0, -1, 0, 0, 0, 0, 0, 0};
     static const ActSpec kTable[kClasses][kActKinds] = {
-        {   // 암살자: 단검 2연타, 회전 베기, 두 걸음 달려 들어가는 대시 공격
+        {   // 암살자: 단검 2연타(칠 때마다 반 걸음), 낮췄다 뛰어들며 깊게 찌르는 강공격, 달려와 내디디며 찌르는 대시 공격
             kNone,
-            {0.50, 0.22, 0.30, 1.9, 0.50, 10, 0, 0},     // 평타 (1타/2타)
-            {1.10, 0.50, 0.00, 2.3, -1.0, 18, 0, 0},     // 강공격: 한 바퀴 돌며 벤다 (사방)
+            {0.50, 0.19, 0.30, 1.9, 0.50, 10, 0, 0, 0.06, 0.30},     // 평타 (1타/2타): 0.06~0.30 초에 반 걸음
+            {1.00, 0.56, 1.00, 2.2, 0.60, 18, 0, 0, 0.34, 0.62},     // 강공격: 낮췄다가(0.34 초까지 제자리) 뛰어들며 찌르기
             {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},   // 회피
             {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},   // 구르기
-            {1.00, 0.72, 1.85, 2.0, 0.60, 14, 0, 0},     // 대시 공격
+            {0.80, 0.36, 1.80, 2.0, 0.60, 14, 0, 0},     // 대시 공격
             {0.95, 0.65, 3.50, 2.0, 0.50, 12, 0.00, 0.45},  // 구르기 공격
         },
         {   // 창병: 찌르기, 쓸어 치기, 내지르기
@@ -895,8 +895,17 @@ bool PlayerWorld::Act(int id, int act) {
 void PlayerWorld::stepAct(Player& p, size_t i, double dt) {
     const ActSpec& s = SpecOf(p.cls, p.act);
     const double t0 = p.actT, t1 = t0 + dt < p.actLen ? t0 + dt : p.actLen;
-    if (p.actDist > 0 && p.actLen > 0) {   // 미끄러져 간다: 처음에 빠르고 끝에서 느려진다 (진행 u(2-u))
-        const double u0 = t0 / p.actLen, u1 = t1 / p.actLen, f = u1 * (2 - u1) - u0 * (2 - u0);
+    if (p.actDist > 0 && p.actLen > 0) {   // 미끄러져 간다: 처음에 빠르고 끝에서 느려진다 (진행 u(2-u)). 구간을 정한 동작은 그 사이에서만 부드럽게 (smoothstep)
+        double f;
+        if (s.moveTo > s.moveFrom) {
+            double a0 = (t0 - s.moveFrom) / (s.moveTo - s.moveFrom), a1 = (t1 - s.moveFrom) / (s.moveTo - s.moveFrom);
+            a0 = a0 < 0 ? 0 : (a0 > 1 ? 1 : a0);
+            a1 = a1 < 0 ? 0 : (a1 > 1 ? 1 : a1);
+            f = a1 * a1 * (3 - 2 * a1) - a0 * a0 * (3 - 2 * a0);
+        } else {
+            const double u0 = t0 / p.actLen, u1 = t1 / p.actLen;
+            f = u1 * (2 - u1) - u0 * (2 - u0);
+        }
         moveBy(i, p.actDx * p.actDist * f, p.actDy * p.actDist * f);
     }
     p.actT = t1;

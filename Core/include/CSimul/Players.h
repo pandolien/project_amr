@@ -223,7 +223,7 @@ public:
     // ---- game2 ----
     enum { kActNone = 0, kActAttack = 1, kActHeavy = 2, kActDodge = 3, kActRoll = 4, kActDash = 5, kActRollAttack = 6, kActKinds = 7 };
     static const int kClasses = 3;                                 // 0 암살자, 1 창병, 2 궁수
-    struct ActSpec { double len, hitAt, dist, reach, cosCone; int damage; double invFrom, invTo; };   // 길이, 판정 시각, 가는 거리, 닿는 거리, 앞쪽 각도 cos, 피해, 무적 구간
+    struct ActSpec { double len, hitAt, dist, reach, cosCone; int damage; double invFrom, invTo, moveFrom, moveTo; };   // 길이, 판정 시각, 가는 거리, 닿는 거리, 앞쪽 각도 cos, 피해, 무적 구간, 미끄러지는 구간(초, 없으면 처음부터 끝까지 u(2-u))
     static const ActSpec& SpecOf(int cls, int act);
     static const char* ActClip(int cls, int act, int combo);       // 동작 이름 (마디 인형 동작 표의 clip 이름): Attack1, HeavyAttack, ...
     bool SetClass(int id, int cls);                                // 직업을 고른다 (0..2)
