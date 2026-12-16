@@ -67,9 +67,14 @@ struct Player {
     double poseBlend;       // game2 화면: 동작이 바뀐 뒤 섞어 넘어가는 시간이 얼마나 남았나 (s)
     String hold;            // game2 화면: 들고 있는 것의 팔 자세 동작 이름 (빈 문자열 = 빈손). Hold2_ 두 팔, HoldR_ 오른팔, HoldL_ 왼팔만 덮어쓴다
     bool twoHand;           // game2: 양손잡기 (창병은 창을 두 손으로 쥔다)
+    double skillCd[3];      // game2 기술 칸 (0 기술1 E, 1 기술2 C, 2 견제 V) 다시 쓰기까지 남은 시간 (s)
+    double slowT, slowK;    // game2: 느려짐 남은 시간과 비율 (0.3 = 30% 느려짐)
+    double stealth;         // game2: 은신 남은 시간 (암살자)
+    double blockT;          // game2: 방패 막기 남은 시간 (창병)
+    double markT;           // game2: 표식 화살에 맞아 위치가 드러난 남은 시간
     double holdW;           // game2 화면: 팔 층이 얼마나 덮었나 (0 빈손 ~ 1 드는 자세). 들고 내릴 때 0.2 초쯤 섞어 넘어간다
     double leanAng, lastVf; // game2 화면: 출발·멈춤으로 몸이 앞뒤로 쏠린 각도(라디안, + 앞)와 지난 틱의 앞쪽 속도
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -96,7 +101,9 @@ struct Pack { double x, y, z; int kind; double cd; };
 // 적 NPC: layout.txt 의 `enemy x y z` 자리에서 서성이다가, 가까이 온 사람을 쫓아와 때린다. 쓰러뜨리면 그 사람이 원거리 무기(소총)를 얻고, 한참 뒤 제자리에서 다시 나타난다.
 // 유탄: 쏘면 곡선을 그리며 날아가 떨어진 자리에서 터진다. 피해는 없고, 연막이 퍼져 범위 안은 시야가 흐려진다.
 struct Shot { double x0, y0, x1, y1, z, t, T; int kind; int owner; };
-struct Zone { double x, y, z, r; int kind; double left; };   // kind 0 기절(터지는 순간만 보임), 1 연막
+struct Zone { double x, y, z, r; int kind; double left; };
+struct Missile { double x, y, z, vx, vy, left; int owner, kind, damage; };   // game2 날아가는 것: kind 0 투척 단검, 1 투창, 2 표식 화살, 3 석궁 화살
+struct Trap { double x, y, z, arm; int owner; };                                // game2 궁수 덫 (arm: 깔린 뒤 작동까지 남은 시간)   // kind 0 기절(터지는 순간만 보임), 1 연막
 struct Enemy {
     int id;                  // 화면/통신용 번호 (1000 + 순서)
     double x, y, z, yaw;     // 위치(발)와 몸 방향
@@ -222,7 +229,13 @@ public:
     bool Jump(int id);                                             // 스페이스: 땅에 있을 때만 뛰어오른다
     bool Attack(int id, bool melee = false);                                           // F 키: 앞쪽 가까운 접속자 한 명을 때린다 (같은 방/마을 안에서만). 맞혔으면 true
     // ---- game2 ----
-    enum { kActNone = 0, kActAttack = 1, kActHeavy = 2, kActDodge = 3, kActRoll = 4, kActDash = 5, kActRollAttack = 6, kActKinds = 7 };
+    enum { kActNone = 0, kActAttack = 1, kActHeavy = 2, kActDodge = 3, kActRoll = 4, kActDash = 5, kActRollAttack = 6, kActSkill1 = 7, kActSkill2 = 8, kActSkill3 = 9, kActKinds = 10 };
+    static double SkillCooldown(int cls, int slot);                // 기술 다시 쓰기 시간 (s)
+    static const char* SkillName(int cls, int slot);               // 기술 이름 (화면 표시)
+    int MissileCount() const { return static_cast<int>(missiles_.size()); }
+    const Missile& MissileAt(int i) const { return missiles_[static_cast<size_t>(i)]; }
+    int TrapCount() const { return static_cast<int>(traps_.size()); }
+    const Trap& TrapAt(int i) const { return traps_[static_cast<size_t>(i)]; }
     static const int kClasses = 3;                                 // 0 암살자, 1 창병, 2 궁수
     struct ActSpec { double len, hitAt, dist, reach, cosCone; int damage; double invFrom, invTo, moveFrom, moveTo; };   // 길이, 판정 시각, 가는 거리, 닿는 거리, 앞쪽 각도 cos, 피해, 무적 구간, 미끄러지는 구간(초, 없으면 처음부터 끝까지 u(2-u))
     static const ActSpec& SpecOf(int cls, int act);
@@ -274,6 +287,9 @@ private:
     void moveBy(size_t i, double vx, double vy);                  // 접속자 i 를 (vx, vy) 만큼 옮긴다 (장애물/사람에 밀리고 물가에서 멈춘다)
     void stepAct(Player& p, size_t i, double dt);                  // game2 동작 진행 (미끄러짐, 판정)
     bool invulnerable(const Player& p) const;                      // 회피/구르기 중 무적 구간
+    void doSkill(Player& p, size_t i, int slot);                   // game2 기술이 나가는 순간 (판정 시각)
+    void stepSkills(double dt);                                    // game2 날아가는 것, 덫, 상태 시간
+    bool hitPlayer(Player* a, Player* t, int damage);              // 사람이 사람을 맞힌다: 뒤치기(암살자 2배), 방패 막기(앞쪽 -70%), 은신 풀림
     void nextStart();                                              // 다음 시작 자리를 spawnX_/spawnY_ 로
 
     Array<Player> players_;
@@ -286,6 +302,8 @@ private:
     Array<Enemy> enemies_;
     Array<Shot> shots_;
     Array<Zone> zones_;
+    Array<Missile> missiles_;
+    Array<Trap> traps_;
     Array<Room> rooms_;
     int gw_, gh_;
     double ox_, oy_, cell_;
@@ -337,7 +355,8 @@ public:
     bool LoadClassPuppet(int cls, const String& text, const String& partDir);
     // game2: 팔 층. 걷기·뛰기(하체 층)와 따로, 팔 마디(빗장뼈~손)를 드는 자세 동작으로 덮어쓴다. clip 은 "Hold2_Box" 같은 동작 이름, 빈 문자열이면 빈손(팔을 흔든다)
     bool SetHold(int id, const String& clip);
-    bool SetTwoHand(int id, bool on);   // game2: 양손잡기 (창병: 창을 두 손으로, 공격은 _2H 동작)
+    bool SetTwoHand(int id, bool on);
+    void SetViewerId(int id) { viewerId_ = id; }   // 이 화면의 주인 (은신한 다른 사람은 3 m 밖이면 안 보인다)   // game2: 양손잡기 (창병: 창을 두 손으로, 공격은 _2H 동작)
     PlayerWorld& World() { return world_; }
     void SetSpawner(PlayerSpawner* s) { spawner_ = s; }
     void SetNext(Listener* l) { next_ = l; }                       // 순찰 등 다른 Listener 도 같이 부른다
@@ -374,6 +393,7 @@ private:
     String classDir_[PlayerWorld::kClasses];
     double hand_[3];      // 이번 틱 오른손 자리 (마디 인형일 때 무기를 쥘 곳)
     bool haveHand_;
+    int viewerId_ = -1;
     Listener* next_;
     Array<String> npcs_;
     double time_;

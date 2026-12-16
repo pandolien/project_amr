@@ -421,6 +421,8 @@ void testGame2() {
     check(a->cls == 0 && fabs(a->x + 10) < 0.01 && fabs(b->x - 10) < 0.01, "암살자로 시작하고 시작 자리를 돌아가며 쓴다");
     // b 를 a 바로 앞(-y 쪽 1.5 m)에 세운다
     b->x = a->x; b->y = a->y - 1.5;
+    b->yaw = 3.14159265358979;   // b 는 a 를 마주 본다 (등 뒤면 암살자 2 배)
+    w.SetInput(2, 0, 0, 0, 3.14159265358979);
     check(w.Act(1, PlayerWorld::kActAttack), "평타");
     check(!w.Act(1, PlayerWorld::kActHeavy), "동작 중에는 다른 동작을 못 한다");
     for (int i = 0; i < 6; i++) w.Step(0.05);
@@ -464,10 +466,59 @@ void testGame2() {
     check(b->hp < hb, "12 m 앞의 사람을 맞힌다");
 }
 
+// game2 기술: 재사용 대기, 투척 단검 느려짐, 덫 묶임, 방패 막기, 은신
+void testGame2Skills() {
+    PlayerWorld w;
+    String err;
+    check(w.ParseStarts("zone 0 a 0 0 0 0\nstart A -10 0\nstart B 10 0\n", &err), "start");
+    w.SetDefaultClass(0);
+    check(w.Join(1, "a") && w.Join(2, "b"), "두 명");
+    Player* a = w.Find(1);
+    Player* b = w.Find(2);
+    a->x = 0; a->y = 0; a->yaw = 0;                  // a 앞 = -y
+    b->x = 0; b->y = -8; b->yaw = 3.14159265358979; // b 는 a 를 본다
+    w.SetInput(2, 0, 0, 0, 3.14159265358979);
+    // 투척 단검 (암살자 V)
+    check(w.Act(1, PlayerWorld::kActSkill3), "투척 단검");
+    check(!w.Act(1, PlayerWorld::kActSkill3), "동작 중엔 다시 못 씀");
+    for (int i = 0; i < 20; i++) w.Step(0.05);
+    check(b->hp < 100 && b->slowT > 0, "8 m 앞 사람이 맞고 느려진다");
+    check(a->skillCd[2] > 0 && !w.Act(1, PlayerWorld::kActSkill3), "재사용 대기 중에는 못 쓴다");
+    // 은신 (암살자 E): 평타하면 풀린다
+    check(w.Act(1, PlayerWorld::kActSkill1), "은신");
+    for (int i = 0; i < 12; i++) w.Step(0.05);
+    check(a->stealth > 0, "은신 상태");
+    check(w.Act(1, PlayerWorld::kActAttack) && a->stealth <= 0, "공격하면 은신이 풀린다");
+    for (int i = 0; i < 20; i++) w.Step(0.05);
+    // 창병 막기 (C): 앞에서 오는 공격은 0.3 배
+    check(w.SetClass(2, 1), "b 창병");
+    b->x = 0; b->y = -1.5; b->yaw = 3.14159265358979; b->hp = 100;
+    w.SetInput(2, 0, 0, 0, 3.14159265358979);
+    check(w.Act(2, PlayerWorld::kActSkill2) && b->blockT > 0, "방패 막기");
+    check(w.Act(1, PlayerWorld::kActAttack), "a 평타");
+    for (int i = 0; i < 6; i++) w.Step(0.05);
+    const int dmg = PlayerWorld::SpecOf(0, PlayerWorld::kActAttack).damage;
+    check(b->hp > 100 - dmg && b->hp < 100, "막으면 피해가 줄어든다");
+    for (int i = 0; i < 60; i++) w.Step(0.05);
+    // 궁수 덫 (C): 밟으면 묶인다
+    check(w.SetClass(1, 2), "a 궁수");
+    a->x = 0; a->y = 0; a->act = PlayerWorld::kActNone;
+    b->x = 5; b->y = 5;   // 덫에서 멀리
+    check(w.Act(1, PlayerWorld::kActSkill2), "덫");
+    for (int i = 0; i < 30; i++) w.Step(0.05);
+    check(w.TrapCount() == 1, "덫 하나가 놓였다");
+    const double hp = b->hp;
+    b->x = w.TrapAt(0).x; b->y = w.TrapAt(0).y; b->act = PlayerWorld::kActNone;
+    w.Step(0.05);
+    check(b->hp < hp && w.TrapCount() == 0, "밟으면 피해를 입고 덫이 사라진다");
+    check(PlayerWorld::SkillCooldown(2, 0) > 0 && PlayerWorld::SkillName(1, 1) != 0, "기술 표");
+}
+
 }  // namespace
 
 int main() {
     testWalk();
+    testGame2Skills();
     testBlocked();
     testGround();
     testChat();

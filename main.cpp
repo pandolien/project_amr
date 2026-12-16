@@ -605,6 +605,7 @@ int PrintInfo(const Options& o) {
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QLabel>
+#include <QPainter>
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QCheckBox>
@@ -643,6 +644,48 @@ int PrintInfo(const Options& o) {
 #include "CoreQt/StructurePanel.h"
 
 namespace {
+
+// game2 기술 효과를 3D 화면 위에 그린다: 날아가는 것(선), 덫(원). 마우스는 통과시킨다
+class SkillFx : public QWidget {
+public:
+    SkillFx(ModelViewer* v, QWidget* parent) : QWidget(parent), viewer_(v) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
+    void SetWorld(const simul::sim::PlayerWorld* w, int me) { world_ = w; me_ = me; }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (!world_) return;
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        static const QColor kCol[4] = {QColor(230, 235, 245), QColor(210, 170, 90), QColor(255, 80, 60), QColor(200, 220, 255)};
+        for (int i = 0; i < world_->MissileCount(); i++) {   // 날아가는 것: 진행 방향 뒤로 꼬리를 그린다
+            const simul::sim::Missile& m = world_->MissileAt(i);
+            const double sp = sqrt(m.vx * m.vx + m.vy * m.vy) + 1e-9, len = m.kind == 1 ? 1.4 : 0.7;
+            QPointF a, b;
+            if (!viewer_->WorldToScreen(dhVector(static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z)), &a)) continue;
+            if (!viewer_->WorldToScreen(dhVector(static_cast<float>(m.x - m.vx / sp * len), static_cast<float>(m.y - m.vy / sp * len), static_cast<float>(m.z)), &b)) continue;
+            g.setPen(QPen(kCol[m.kind & 3], m.kind == 1 ? 4.0 : 3.0, Qt::SolidLine, Qt::RoundCap));
+            g.drawLine(a, b);
+        }
+        for (int i = 0; i < world_->TrapCount(); i++) {   // 덫: 놓은 사람에게만 보인다 (붉은 톱니 원)
+            const simul::sim::Trap& t = world_->TrapAt(i);
+            if (t.owner != me_) continue;
+            QPointF c, e;
+            if (!viewer_->WorldToScreen(dhVector(static_cast<float>(t.x), static_cast<float>(t.y), static_cast<float>(t.z + 0.05)), &c)) continue;
+            if (!viewer_->WorldToScreen(dhVector(static_cast<float>(t.x + 0.6), static_cast<float>(t.y), static_cast<float>(t.z + 0.05)), &e)) continue;
+            const double r = qMax(6.0, QLineF(c, e).length());
+            g.setPen(QPen(t.arm > 0 ? QColor(200, 200, 200) : QColor(220, 60, 40), 2.5));
+            g.setBrush(QColor(120, 30, 20, 70));
+            g.drawEllipse(c, r, r * 0.45);
+        }
+    }
+private:
+    ModelViewer* viewer_;
+    const simul::sim::PlayerWorld* world_ = nullptr;
+    int me_ = 0;
+};
 
 class MainWindow : public QMainWindow {
 public:
@@ -1324,6 +1367,9 @@ public:
     }
     void setupLocalPlay() {
         if (!game_->Join(kMe, "나")) { logError(QString::fromUtf8("game2: 내 캐릭터를 세울 수 없습니다")); return; }
+        game_->SetViewerId(kMe);
+        if (!skillFx_) { skillFx_ = new SkillFx(viewer_, viewer_); skillFx_->resize(viewer_->size()); skillFx_->show(); }
+        skillFx_->SetWorld(&game_->World(), kMe);
         game_->Join(kDummyA, "허수아비_창병");
         game_->Join(kDummyB, "허수아비_궁수");
         cmd("class %d %d", kDummyA, 1);
@@ -1404,13 +1450,23 @@ public:
     void updateLockMark() {   // 잡은 상대 머리 위에 표시
         if (!bubbles_) bubbles_ = new SpeechBubbles(viewer_, this);
         simul::Array<simul::sim::Bubble> all;
-        const simul::sim::Player* t = lockId_ ? game_->World().Find(lockId_) : nullptr;
-        if (t && !t->model.empty()) {
+        const simul::sim::Player* me = game_->World().Find(kMe);
+        for (int i = 0; i < game_->World().Count(); i++) {   // 머리 위 표시: 록온 ◆ 체력, 그리고 기술 상태 (표식·느려짐·묶임·막기·은신)
+            const simul::sim::Player& p = game_->World().At(i);
+            if (p.model.empty() || p.dead) continue;
+            const bool hidden = p.stealth > 0 && p.id != kMe && (!me || (me->x - p.x) * (me->x - p.x) + (me->y - p.y) * (me->y - p.y) > 9.0);
+            if (hidden) continue;   // 숨은 사람의 표시는 보이지 않는다
+            QString txt;
+            if (lockId_ && p.id == lockId_) txt += QString::fromUtf8("\xE2\x97\x86 %1").arg(static_cast<int>(p.hp + 0.5));
+            if (p.markT > 0) txt += QString::fromUtf8(" 표식");
+            if (p.slowT > 0) txt += QString::fromUtf8(" 느려짐");
+            if (p.stun > 0) txt += QString::fromUtf8(" 묶임");
+            if (p.blockT > 0) txt += QString::fromUtf8(" 막기");
+            if (p.stealth > 0) txt += QString::fromUtf8(" 은신");
+            if (txt.isEmpty()) continue;
             simul::sim::Bubble b;
-            b.id = t->model;
-            char txt[64];
-            snprintf(txt, sizeof(txt), "\xE2\x97\x86 %d", static_cast<int>(t->hp + 0.5));   // ◆ 체력
-            b.text = txt;
+            b.id = p.model;
+            b.text = simulqt::FromQ(txt.trimmed());
             b.until = 1e12;
             all.push_back(b);
         }
@@ -1473,8 +1529,9 @@ public:
         }
         const float k = 0.35f;
         viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), dist, camYaw, viewer_->CameraPitch());
-        if (playTick_ % 6 == 0) { updateHud(me); if (lockId_) updateLockMark(); }
-        else if (lockId_ && bubbles_) updateLockMark();
+        if (skillFx_) { if (skillFx_->size() != viewer_->size()) skillFx_->resize(viewer_->size()); skillFx_->update(); }
+        if (playTick_ % 6 == 0) { updateHud(me); updateLockMark(); }
+        else if (bubbles_) updateLockMark();
     }
     void updateHud(const simul::sim::Player* me) {
         static const char* kCls[3] = {"암살자", "창병", "궁수"};
@@ -1486,6 +1543,15 @@ public:
         if (const simul::sim::Player* lk = lockId_ ? game_->World().Find(lockId_) : nullptr)
             t += QString::fromUtf8("  <span style='color:#ffd060'>◆ 록온: %1 (HP %2)</span>").arg(simulqt::ToQ(lk->name)).arg(static_cast<int>(lk->hp + 0.5));
         if (me->dead) t += QString::fromUtf8("  <span style='color:#ff8080'>쓰러짐 · %1초 뒤 다시</span>").arg(me->respawnLeft, 0, 'f', 1);
+        if (me->cls >= 0) {   // 기술 칸: 이름과 다시 쓰기까지 남은 시간
+            static const char* kKey[3] = {"E", "C", "V"};
+            t += QString::fromUtf8("<br>");
+            for (int k = 0; k < 3; k++) {
+                const QString nm = QString::fromUtf8(simul::sim::PlayerWorld::SkillName(me->cls, k));
+                t += me->skillCd[k] > 0 ? QString::fromUtf8("<span style='color:#909090'>%1 %2 %3초</span>  ").arg(kKey[k]).arg(nm).arg(me->skillCd[k], 0, 'f', 1)
+                                        : QString::fromUtf8("<span style='color:#a0e0ff'>%1 %2</span>  ").arg(kKey[k]).arg(nm);
+            }
+        }
         const int ids[2] = {kDummyA, kDummyB};
         for (int k = 0; k < 2; k++)
             if (const simul::sim::Player* d = game_->World().Find(ids[k])) t += QString::fromUtf8("<br>%1 HP %2%3").arg(simulqt::ToQ(d->name)).arg(static_cast<int>(d->hp + 0.5)).arg(d->dead ? QString::fromUtf8(" (쓰러짐)") : QString());
@@ -1493,7 +1559,7 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격) · 우클릭/R 강공격 · Space/Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병)<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격) · 우클릭/R 강공격 · Space/Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병) · E/C/V 기술<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
@@ -1564,7 +1630,7 @@ public:
             }
             return true;
         }
-        const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_H || key == Qt::Key_G || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
+        const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_H || key == Qt::Key_G || key == Qt::Key_E || key == Qt::Key_C || key == Qt::Key_V || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
         if (!hold && !press) return false;
         if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }   // 단축키보다 먼저 받는다
         if (k->isAutoRepeat()) return true;
@@ -1581,6 +1647,9 @@ public:
             case Qt::Key_1: cmd("class %d %d", kMe, 0); break;
             case Qt::Key_2: cmd("class %d %d", kMe, 1); break;
             case Qt::Key_3: cmd("class %d %d", kMe, 2); break;
+            case Qt::Key_E: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActSkill1); break;   // 기술 1
+            case Qt::Key_C: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActSkill2); break;   // 기술 2
+            case Qt::Key_V: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActSkill3); break;   // 견제 기술
             case Qt::Key_G:   // 양손잡기 켜기/끄기 (창병)
                 twoHand_ = !twoHand_;
                 cmd("grip %d %d", kMe, twoHand_ ? 1 : 0);
@@ -2548,6 +2617,7 @@ private:
     bool mouseLook_ = false;
     bool lockCam_ = false;            // game2: 록온 카메라를 쓰는 중
     double lockBaseDist_ = 7.0;       // game2: 록온 전 카메라 거리 (풀면 돌아감)
+    SkillFx* skillFx_ = nullptr;      // game2: 기술 효과 (날아가는 것, 덫)
     int holdIdx_ = 0;                 // game2: H 로 고르는 드는 자세 (0 빈손)
     bool twoHand_ = false;            // game2: G 로 켜는 양손잡기 (창병)
     int lockId_ = 0;                  // game2: 록온한 상대 (0 이면 없음)          // game2: 마우스를 잡아 두고 움직인 만큼 시점을 돌린다   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)

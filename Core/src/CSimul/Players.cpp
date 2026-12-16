@@ -469,7 +469,22 @@ bool PlayerWorld::Strike(Player* a, double reach, double cosCone, int damage) {
     }
     if (bestE) { damageEnemy(bestE, damage, a); return true; }
     if (!best) return false;
-    damagePlayer(best, damage);
+    return hitPlayer(a, best, damage);
+}
+
+bool PlayerWorld::hitPlayer(Player* a, Player* t, int damage) {
+    if (!t || t->dead || invulnerable(*t)) return false;
+    double d = damage;
+    const double tfx = sin(t->yaw), tfy = -cos(t->yaw);
+    if (a) {
+        const double vx = t->x - a->x, vy = t->y - a->y, n = sqrt(vx * vx + vy * vy);
+        if (n > 1e-6) {
+            if (a->cls == 0 && (tfx * vx + tfy * vy) / n > 0.5) d *= 2.0;        // 뒤치기: 상대 등 뒤에서 때리면 2 배 (암살자)
+            if (t->blockT > 0 && (tfx * -vx + tfy * -vy) / n > 0.3) d *= 0.3;    // 방패 막기: 앞쪽에서 온 피해 -70%
+        }
+    }
+    t->stealth = 0;   // 맞으면 은신이 풀린다
+    damagePlayer(t, static_cast<int>(d + 0.5));
     return true;
 }
 
@@ -777,7 +792,10 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
             {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},   // 회피
             {0.45, -1.0, 3.20, 0.0, 0.00, 0, 0.02, 0.30, 0.02, 0.32},   // 대시 (예전 구르기 자리): 누른 방향으로, 앞 3.2 / 옆 2.7 / 뒤 2.2 m
             {0.80, 0.36, 1.80, 2.0, 0.60, 14, 0, 0},     // 대시 공격
-            {0.95, 0.65, 3.50, 2.0, 0.50, 12, 0.00, 0.45},  // 구르기 공격
+            {0.95, 0.65, 3.50, 2.0, 0.50, 12, 0.00, 0.45},  // 구르기 공격 (지금은 쓰지 않음)
+            {0.50, 0.30, 0.00, 0.0, 0.00, 0, 0, 0},      // 기술1 은신: 몸을 낮추고 숨는다 (5 초)
+            {0.35, 0.12, 0.00, 0.0, 0.00, 0, 0.00, 0.20},   // 기술2 그림자 도약: 앞으로 8 m 순간 이동
+            {0.45, 0.20, 0.00, 0.0, 0.00, 0, 0, 0},      // 견제 투척 단검: 왼손으로 던진다
         },
         {   // 창병: 찌르기, 쓸어 치기, 내지르기
             kNone,
@@ -787,6 +805,9 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
             {0.45, -1.0, 3.20, 0.0, 0.00, 0, 0.02, 0.30, 0.02, 0.32},
             {0.90, 0.42, 2.50, 3.0, 0.80, 12, 0, 0, 0.00, 0.50},    // 대시 찌르기: 0.5 초 동안 뛰어든다
             {1.00, 0.70, 3.50, 3.0, 0.80, 10, 0.00, 0.45},
+            {0.70, 0.35, 0.30, 4.0, 0.20, 6, 0, 0, 0.10, 0.35},   // 기술1 밀쳐내기: 앞 4 m 를 쓸어 3 m 밀어내고 0.5 초 비틀
+            {2.00, -1.0, 0.00, 0.0, 0.00, 0, 0, 0},      // 기술2 방패 막기 (동작이 아니라 상태: 2 초)
+            {0.80, 0.42, 0.00, 0.0, 0.00, 0, 0, 0},      // 견제 투창
         },
         {   // 궁수: 연발 석궁(가까운 거리), 특대궁(먼 거리, 오래 당긴다)
             kNone,
@@ -796,10 +817,25 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
             {0.45, -1.0, 3.20, 0.0, 0.00, 0, 0.02, 0.30, 0.02, 0.32},
             {0.90, 0.50, 2.50, 12.0, 0.95, 7, 0, 0},
             {1.00, 0.70, 3.50, 12.0, 0.95, 7, 0.00, 0.45},
+            {1.00, 0.70, 0.00, 0.0, 0.00, 0, 0, 0},      // 기술1 표식 화살: 특대궁을 빨리 당겨 쏜다 (맞은 사람 위치 10 초 공개)
+            {0.60, 0.40, 0.00, 0.0, 0.00, 0, 0, 0},      // 기술2 덫 놓기 (2 개까지)
+            {0.45, 0.28, 2.24, 0.0, 0.00, 0, 0.02, 0.25, 0.02, 0.32},   // 견제 뒤로 뛰며 쏘기: 뒤 대시(2.2 m)하며 석궁 한 발
         },
     };
     if (cls < 0 || cls >= kClasses || act <= 0 || act >= kActKinds) return kNone;
     return kTable[cls][act];
+}
+
+double PlayerWorld::SkillCooldown(int cls, int slot) {
+    static const double kCd[kClasses][3] = {{20, 10, 6}, {8, 12, 12}, {25, 12, 7}};
+    if (cls < 0 || cls >= kClasses || slot < 0 || slot > 2) return 0;
+    return kCd[cls][slot];
+}
+
+const char* PlayerWorld::SkillName(int cls, int slot) {
+    static const char* kNames[kClasses][3] = {{"은신", "그림자 도약", "투척 단검"}, {"밀쳐내기", "방패 막기", "투창"}, {"표식 화살", "덫", "뒤로 뛰며 쏘기"}};
+    if (cls < 0 || cls >= kClasses || slot < 0 || slot > 2) return "";
+    return kNames[cls][slot];
 }
 
 const char* PlayerWorld::ActClip(int cls, int act, int combo, bool twoHand) {
@@ -814,6 +850,10 @@ const char* PlayerWorld::ActClip(int cls, int act, int combo, bool twoHand) {
         }
         case kActDash: return two ? "DashAttack_2H" : "DashAttack";
         case kActRollAttack: return "RollAttack";
+        case kActSkill1: case kActSkill2: case kActSkill3: {
+            static const char* kSkill[kClasses][3] = {{"Skill_Stealth", "Skill_Blink", "Skill_Throw"}, {"Skill_Push", "Skill_Block", "Skill_Javelin"}, {"Skill_Mark", "Skill_Trap", "Skill_BackShot"}};
+            return (cls >= 0 && cls < kClasses) ? kSkill[cls][act - kActSkill1] : "";
+        }
         default: return "";
     }
 }
@@ -858,7 +898,15 @@ bool PlayerWorld::invulnerable(const Player& p) const {
 
 bool PlayerWorld::Act(int id, int act) {
     Player* p = Find(id);
-    if (!p || p->dead || p->stun > 0 || p->cls < 0 || act < kActAttack || act > kActRoll) return false;
+    if (!p || p->dead || p->stun > 0 || p->cls < 0 || act < kActAttack || (act > kActRoll && act < kActSkill1) || act > kActSkill3) return false;
+    if (act >= kActSkill1) {   // 기술: 다시 쓰기 시간이 남았으면 못 쓴다. 다른 동작 중에도 못 쓴다
+        const int slot = act - kActSkill1;
+        if (p->skillCd[slot] > 0 || p->act != kActNone) return false;
+        p->skillCd[slot] = SkillCooldown(p->cls, slot);
+        if (!(p->cls == 0 && slot == 0)) p->stealth = 0;   // 은신 말고 다른 기술을 쓰면 은신이 풀린다
+        if (p->cls == 1 && slot == 1) { p->blockT = 2.0; return true; }   // 방패 막기: 동작 없이 2 초 동안 (걸을 수 있다, 절반 속도)
+    }
+    if (act == kActAttack || act == kActHeavy) p->stealth = 0;   // 공격하면 은신이 풀린다
     int k = act;
     bool chain = false;
     if (k == kActAttack) {
@@ -875,6 +923,8 @@ bool PlayerWorld::Act(int id, int act) {
     double dx = fx, dy = fy;
     if (k == kActDodge) {   // 회피: 옆 입력이 있으면 그쪽으로, 없으면 뒤로
         if (p->side != 0) { dx = rx * p->side; dy = ry * p->side; } else { dx = -fx; dy = -fy; }
+    } else if (k == kActSkill3 && p->cls == 2) {   // 궁수 뒤로 뛰며 쏘기: 뒤로 간다 (앞을 보며 쏜다)
+        dx = -fx; dy = -fy;
     } else if (k == kActRoll && p->fwd == 0 && p->side == 0) {   // 대시: 방향 입력이 없으면 뒤로
         dx = -fx; dy = -fy;
     } else if (k == kActRoll) {   // 대시: 누르고 있는 방향으로
@@ -923,9 +973,112 @@ void PlayerWorld::stepAct(Player& p, size_t i, double dt) {
     p.actT = t1;
     if (!p.actHit && t1 >= s.hitAt) {
         p.actHit = true;
-        Strike(&players_[i], s.reach, s.cosCone, s.damage);
+        if (p.act >= kActSkill1) doSkill(p, i, p.act - kActSkill1);
+        else Strike(&players_[i], s.reach, s.cosCone, s.damage);
     }
     if (t1 >= p.actLen) { p.act = kActNone; p.actT = 0; }
+}
+
+void PlayerWorld::doSkill(Player& p, size_t i, int slot) {
+    const double fx = p.actDx, fy = p.actDy;   // 동작을 시작할 때 본 방향 (뒤로 뛰며 쏘기는 뒤쪽)
+    const double ax = sin(p.inYaw), ay = -cos(p.inYaw);   // 겨누는 쪽 (앞)
+    Missile m;
+    m.x = p.x + ax * 0.5; m.y = p.y + ay * 0.5; m.z = p.z + 1.3; m.owner = p.id;
+    if (p.cls == 0) {
+        if (slot == 0) { p.stealth = 5.0; return; }   // 은신 5 초
+        if (slot == 1) {   // 그림자 도약: 앞으로 8 m (조금씩 옮겨 벽·나무에서 멈춘다)
+            for (int k = 0; k < 16; k++) moveBy(i, fx * 0.5, fy * 0.5);
+            return;
+        }
+        m.vx = ax * 28; m.vy = ay * 28; m.left = 20; m.kind = 0; m.damage = 6;   // 투척 단검
+        missiles_.push_back(m);
+        return;
+    }
+    if (p.cls == 1) {
+        if (slot == 0) {   // 밀쳐내기: 앞 4 m 넓게, 맞은 사람을 3 m 밀어내고 0.5 초 비틀
+            const ActSpec& s = SpecOf(1, kActSkill1);
+            for (size_t k = 0; k < players_.size(); k++) {
+                Player& t = players_[k];
+                if (t.id == p.id || t.dead || fabs(t.z - p.z) > 1.5) continue;
+                const double dx = t.x - p.x, dy = t.y - p.y, d = sqrt(dx * dx + dy * dy);
+                if (d > s.reach || d < 1e-6 || (dx * ax + dy * ay) / d < s.cosCone) continue;
+                if (!hitPlayer(&p, &t, s.damage)) continue;
+                for (int j = 0; j < 12; j++) moveBy(k, dx / d * 0.25, dy / d * 0.25);
+                if (t.stun < 0.5) t.stun = 0.5;
+            }
+            return;
+        }
+        m.vx = ax * 30; m.vy = ay * 30; m.left = 22; m.kind = 1; m.damage = 10;   // 투창
+        missiles_.push_back(m);
+        return;
+    }
+    if (slot == 0) { m.vx = ax * 45; m.vy = ay * 45; m.left = 60; m.kind = 2; m.damage = 4; missiles_.push_back(m); return; }   // 표식 화살
+    if (slot == 1) {   // 덫: 발 앞에 놓는다. 한 사람에 2 개까지 (넘으면 오래된 것부터 없앤다)
+        int mine = 0, oldest = -1;
+        for (size_t k = 0; k < traps_.size(); k++) if (traps_[k].owner == p.id) { if (oldest < 0) oldest = static_cast<int>(k); mine++; }
+        if (mine >= 2 && oldest >= 0) traps_.erase(traps_.begin() + oldest);
+        Trap t;
+        t.x = p.x + ax * 0.7; t.y = p.y + ay * 0.7; t.z = p.z; t.arm = 0.5; t.owner = p.id;
+        traps_.push_back(t);
+        return;
+    }
+    m.vx = ax * 40; m.vy = ay * 40; m.left = 15; m.kind = 3; m.damage = 6;   // 뒤로 뛰며 쏘는 석궁 한 발
+    missiles_.push_back(m);
+}
+
+void PlayerWorld::stepSkills(double dt) {
+    for (size_t i = 0; i < players_.size(); i++) {
+        Player& p = players_[i];
+        for (int k = 0; k < 3; k++) if (p.skillCd[k] > 0) p.skillCd[k] = p.skillCd[k] > dt ? p.skillCd[k] - dt : 0;
+        if (p.slowT > 0) p.slowT = p.slowT > dt ? p.slowT - dt : 0;
+        if (p.stealth > 0) p.stealth = p.stealth > dt ? p.stealth - dt : 0;
+        if (p.blockT > 0) p.blockT = p.blockT > dt ? p.blockT - dt : 0;
+        if (p.markT > 0) p.markT = p.markT > dt ? p.markT - dt : 0;
+        if (p.dead) { p.stealth = p.blockT = p.slowT = 0; }
+    }
+    // 날아가는 것: 0.25 m 씩 나아가며 벽·나무에 막히면 사라지고, 사람(세운 원기둥, 반지름 0.4 m)에 닿으면 맞힌다
+    for (size_t m = 0; m < missiles_.size();) {
+        Missile& s = missiles_[m];
+        const double sp = sqrt(s.vx * s.vx + s.vy * s.vy), dist = sp * dt;
+        const int n = static_cast<int>(dist / 0.25) + 1;
+        bool gone = false;
+        Player* owner = Find(s.owner);
+        for (int k = 0; k < n && !gone; k++) {
+            s.x += s.vx * dt / n; s.y += s.vy * dt / n; s.left -= dist / n;
+            if (s.left <= 0 || !rayFree(s.x, s.y, s.z - 1.3)) { gone = true; break; }
+            for (size_t j = 0; j < players_.size(); j++) {
+                Player& t = players_[j];
+                if (t.id == s.owner || t.dead || fabs((t.z + 0.9) - s.z) > 1.2) continue;
+                const double dx = t.x - s.x, dy = t.y - s.y;
+                if (dx * dx + dy * dy > 0.4 * 0.4) continue;
+                if (hitPlayer(owner, &t, s.damage)) {
+                    if (s.kind == 0) { t.slowT = 3.0; t.slowK = 0.3; }
+                    else if (s.kind == 1) { t.slowT = 4.0; t.slowK = 0.4; }
+                    else if (s.kind == 2) t.markT = 10.0;
+                }
+                gone = true;
+                break;
+            }
+        }
+        if (gone) missiles_.erase(missiles_.begin() + static_cast<long>(m)); else m++;
+    }
+    // 덫: 깔리고 0.5 초 뒤부터, 주인이 아닌 사람이 0.8 m 안에 들어오면 2 초 묶고 피해 5
+    for (size_t k = 0; k < traps_.size();) {
+        Trap& t = traps_[k];
+        if (t.arm > 0) { t.arm -= dt; k++; continue; }
+        bool fired = false;
+        for (size_t j = 0; j < players_.size() && !fired; j++) {
+            Player& q = players_[j];
+            if (q.id == t.owner || q.dead || fabs(q.z - t.z) > 1.0) continue;
+            const double dx = q.x - t.x, dy = q.y - t.y;
+            if (dx * dx + dy * dy > 0.8 * 0.8) continue;
+            hitPlayer(Find(t.owner), &q, 5);
+            if (q.stun < 2.0) q.stun = 2.0;
+            q.act = kActNone;
+            fired = true;
+        }
+        if (fired) traps_.erase(traps_.begin() + static_cast<long>(k)); else k++;
+    }
 }
 
 void PlayerWorld::moveBy(size_t i, double vx, double vy) {
@@ -953,6 +1106,7 @@ void PlayerWorld::moveBy(size_t i, double vx, double vy) {
 void PlayerWorld::Step(double dt) {
     stepEnemies(dt);
     stepEffects(dt);
+    stepSkills(dt);
     for (size_t k = 0; k < packs_.size(); k++) if (packs_[k].cd > 0) { packs_[k].cd -= dt; if (packs_[k].cd < 0) packs_[k].cd = 0; }
     for (size_t i = 0; i < players_.size(); i++) {
         Player& p = players_[i];
@@ -1007,6 +1161,8 @@ void PlayerWorld::Step(double dt) {
                 const double n = sqrt(wx * wx + wy * wy);
                 double sp = p.run ? run_ : 1.4;   // 걷기는 사람 걸음 빠르기 (걷기 동작의 보폭과 맞춤)
                 if (p.fwd <= 0) sp *= p.run ? 0.6 : 0.7;   // 뒤·옆은 느리게
+                if (p.slowT > 0) sp *= 1.0 - p.slowK;   // 투척 단검·투창에 맞아 느려짐
+                if (p.blockT > 0) sp *= 0.5;            // 방패를 든 동안 절반
                 wx = wx / n * sp; wy = wy / n * sp;
             }
             const bool speedUp = wx * wx + wy * wy > p.mvx * p.mvx + p.mvy * p.mvy;
@@ -1299,7 +1455,8 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
         // 팔 층: 무언가를 들고 있으면 팔 마디만 드는 자세로 덮어쓴다 (다리·골반·몸통은 걷기·뛰기 그대로, 팔은 가슴을 따라간다).
         //   공격·회피 중이나 쓰러지면 팔 층을 내려 동작이 팔을 쓰게 한다. 들고 내릴 때는 0.2 초쯤 섞는다
         //   양손잡기(창병)는 빈손일 때 두 팔을 창을 두 손으로 쥔 자세(Hold2_Spear2H)로 덮는다
-        const String holdName = (p->hold.empty() && p->twoHand && p->cls == 1) ? String("Hold2_Spear2H") : p->hold;
+        //   방패 막기(창병) 동안은 왼팔이 방패를 앞으로 든 자세(HoldL_Block)
+        const String holdName = (p->blockT > 0 && p->cls == 1) ? String("HoldL_Block") : (p->hold.empty() && p->twoHand && p->cls == 1) ? String("Hold2_Spear2H") : p->hold;
         const PuppetClip* hc = NULL;
         if (!holdName.empty()) for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == holdName) hc = &pu.clips[i];
         const double holdWant = (hc && !acting && !p->dead) ? 1.0 : 0.0;
@@ -1314,6 +1471,11 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
             blendPose(pu, &pose[0], &hp[0], p->holdW, &mask[0]);
         }
     }
+    double hide = 0;   // 은신: 이 화면 주인이 아니고 3 m 밖이면 몸을 땅속 깊이 숨긴다
+    if (p->stealth > 0 && p->id != viewerId_) {
+        const Player* v = world_.Find(viewerId_);
+        if (!v || (v->x - p->x) * (v->x - p->x) + (v->y - p->y) * (v->y - p->y) > 9.0) hide = 500;
+    }
     for (int k = 0; k < pu.parts && k <= static_cast<int>(p->partModels.size()); k++) {
         const Handle h = e.Find(k == 0 ? p->model : p->partModels[static_cast<size_t>(k - 1)]);
         if (h.slot < 0) continue;
@@ -1321,7 +1483,7 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
         // GLB 좌표(위 +Y, 앞 +Z) -> 엔진 좌표(위 +Z, 앞 -Y): (x, y, z) -> (x, -z, y)
         const dhVector t = base.Rotate(dhVector(static_cast<float>(o[0]), static_cast<float>(-o[2]), static_cast<float>(o[1])));
         const dhQuat q = base * dhQuat(static_cast<float>(o[3]), static_cast<float>(-o[5]), static_cast<float>(o[4]), static_cast<float>(o[6]));
-        const double px = p->x + t.x, py = p->y + t.y, pz = p->z + t.z + lift;
+        const double px = p->x + t.x, py = p->y + t.y, pz = p->z + t.z + lift - hide;
         e.SetPose(h, dhPose(dhVector(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pz)), q));
         if (k == handPart) {   // 오른손 마디: 무기를 쥐는 자리 (손목 근처에서 손바닥 쪽으로 조금)
             const dhVector grip = q.Rotate(dhVector(0.0f, 0.0f, -0.12f));
