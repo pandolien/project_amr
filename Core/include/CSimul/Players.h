@@ -75,8 +75,9 @@ struct Player {
     double markT;           // game2: 표식 화살에 맞아 위치가 드러난 남은 시간
     double holdW;           // game2 화면: 팔 층이 얼마나 덮었나 (0 빈손 ~ 1 드는 자세). 들고 내릴 때 0.2 초쯤 섞어 넘어간다
     double airT, landT;     // game2 점프: 뛰어오른 뒤 지난 시간(공중일 때), 내려앉은 뒤 남은 착지 자세 시간
+    double ikL, ikR, ikHip; // game2 발 IK: 왼·오른발 밑 땅이 몸 기준보다 높은 만큼(m, 부드럽게 따라감), 골반을 내린 만큼
     double leanAng, lastVf; // game2 화면: 출발·멈춤으로 몸이 앞뒤로 쏠린 각도(라디안, + 앞)와 지난 틱의 앞쪽 속도
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), airT(0), landT(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), airT(0), landT(0), ikL(0), ikR(0), ikHip(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -368,6 +369,12 @@ public:
     bool SetTwoHand(int id, bool on);
     void SetViewerId(int id) { viewerId_ = id; }   // 이 화면의 주인 (은신한 다른 사람은 3 m 밖이면 안 보인다)   // game2: 양손잡기 (창병: 창을 두 손으로, 공격은 _2H 동작)
     PlayerWorld& World() { return world_; }
+    // game2 발 IK: 발마다 그 자리 땅 높이에 발바닥을 맞추고(경사·계단), 낮은 쪽 발이 닿게 골반을 내린다.
+    //   footLift: 걸음에서 발을 드는 높이 배수 (1 = 동작 그대로, 0.5 = 절반, 1.5 = 더 높이). 0~2.5
+    void SetFootIK(bool on) { footIK_ = on; }
+    bool FootIK() const { return footIK_; }
+    void SetFootLift(double k) { footLift_ = k < 0 ? 0 : (k > 2.5 ? 2.5 : k); }
+    double FootLift() const { return footLift_; }
     void SetSpawner(PlayerSpawner* s) { spawner_ = s; }
     void SetNext(Listener* l) { next_ = l; }                       // 순찰 등 다른 Listener 도 같이 부른다
     void SetNpcNames(const Array<String>& names) { npcs_ = names; }
@@ -391,6 +398,7 @@ private:
     void attachFighter(Player* p);
     void poseFighter(Engine& e, Player* p);
     void posePuppet(Engine& e, Player* p, double dt);
+    void footIK(const Puppet& pu, Player* p, double* pose, const dhQuat& base, double dt);
     void blendPose(const Puppet& pu, double* a, const double* b, double mix, const bool* mask = NULL) const;   // mask 가 있으면 mask[k] 인 마디만 섞는다 (나머지는 a 그대로, 자식은 따라온다)   // 자세 a 를 b 쪽으로 mix 만큼 (관절 기준으로) 섞는다
     bool puppetPose(const Puppet& pu, const PuppetClip& c, double t, bool loop, int part, double* o) const;   // 시각 t 의 마디 자세 (프레임 사이는 이어 붙인다)
     bool addBody(Player* p);                                       // 마디 인형(직업이 있으면 그 직업의 인형)이나 주민 모델을 올린다
@@ -404,6 +412,8 @@ private:
     double hand_[3];      // 이번 틱 오른손 자리 (마디 인형일 때 무기를 쥘 곳)
     bool haveHand_;
     int viewerId_ = -1;
+    double footLift_ = 1.0;   // game2 걸음 발 들림 배수 (동작 표의 발 높이에 곱한다)
+    bool footIK_ = true;      // game2 발 IK 켜기
     Listener* next_;
     Array<String> npcs_;
     double time_;

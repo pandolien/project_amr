@@ -1378,6 +1378,8 @@ public:
         cmd("class %d %d", kDummyB, 2);
         if (simul::sim::Player* me = game_->World().Find(kMe)) {   // 다른 사람이 접속해도 겹치지 않게 내 시작 자리(A)로
             me->yaw = me->inYaw = 0.785398;   // 맵 가운데(성터) 쪽을 본다
+            double tx = 0, ty = 0;   // 시험용: 환경 변수 GAME2_TP="x y" 면 그 자리에서 시작 (경사·계단에서 발 IK 보기 등)
+            if (const char* tp = getenv("GAME2_TP")) if (sscanf(tp, "%lf %lf", &tx, &ty) == 2) { me->x = tx; me->y = ty; const double g = game_->World().SurfaceAt(tx, ty, 50.0); if (g > -50) me->z = g; }
         }
         placeDummies(true);
         localPlay_ = true;
@@ -1586,6 +1588,7 @@ public:
                 t += me->skillCd[k] > 0 ? QString::fromUtf8("<span style='color:#909090'>%1 %2 %3초</span>  ").arg(kKey[k]).arg(nm).arg(me->skillCd[k], 0, 'f', 1)
                                         : QString::fromUtf8("<span style='color:#a0e0ff'>%1 %2</span>  ").arg(kKey[k]).arg(nm);
             }
+            t += QString::fromUtf8("  <span style='color:#c8c8c8'>발 IK %1 · 발 들림 ×%2</span>").arg(game_->FootIK() ? QString::fromUtf8("켬") : QString::fromUtf8("끔")).arg(game_->FootLift(), 0, 'f', 2);
         }
         const int ids[2] = {kDummyA, kDummyB};
         for (int k = 0; k < 2; k++)
@@ -1594,7 +1597,7 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격) · 우클릭/R 강공격 · Space 점프 · Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병) · E/C/V 기술<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격) · 우클릭/R 강공격 · Space 점프 · Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병) · E/C/V 기술 · I 발 IK · [ ] 발 들림<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
@@ -1665,7 +1668,7 @@ public:
             }
             return true;
         }
-        const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_H || key == Qt::Key_G || key == Qt::Key_E || key == Qt::Key_C || key == Qt::Key_V || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
+        const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_H || key == Qt::Key_G || key == Qt::Key_E || key == Qt::Key_C || key == Qt::Key_V || key == Qt::Key_I || key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
         if (!hold && !press) return false;
         if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }   // 단축키보다 먼저 받는다
         if (k->isAutoRepeat()) return true;
@@ -1685,6 +1688,15 @@ public:
             case Qt::Key_E: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActSkill1); break;   // 기술 1
             case Qt::Key_C: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActSkill2); break;   // 기술 2
             case Qt::Key_V: cmd("act %d %d", kMe, simul::sim::PlayerWorld::kActSkill3); break;   // 견제 기술
+            case Qt::Key_I:   // 발 IK 켜기/끄기 (땅에 발 맞추기)
+                game_->SetFootIK(!game_->FootIK());
+                updateHud(game_->World().Find(kMe));
+                break;
+            case Qt::Key_BracketLeft:    // 걸음 발 들림 낮추기
+            case Qt::Key_BracketRight:   // 높이기
+                game_->SetFootLift(game_->FootLift() + (key == Qt::Key_BracketRight ? 0.25 : -0.25));
+                updateHud(game_->World().Find(kMe));
+                break;
             case Qt::Key_G:   // 양손잡기 켜기/끄기 (창병)
                 twoHand_ = !twoHand_;
                 cmd("grip %d %d", kMe, twoHand_ ? 1 : 0);

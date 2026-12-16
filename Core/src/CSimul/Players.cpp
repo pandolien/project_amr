@@ -1501,6 +1501,7 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
             blendPose(pu, &pose[0], &hp[0], p->holdW, &mask[0]);
         }
     }
+    if (game2 && pu.parts >= 20 && !pu.parent.empty()) footIK(pu, p, &pose[0], base, dt);
     double hide = 0;   // 은신: 이 화면 주인이 아니고 3 m 밖이면 몸을 땅속 깊이 숨긴다
     if (p->stealth > 0 && p->id != viewerId_) {
         const Player* v = world_.Find(viewerId_);
@@ -1519,6 +1520,129 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
             const dhVector grip = q.Rotate(dhVector(0.0f, 0.0f, -0.12f));
             hand_[0] = px + grip.x; hand_[1] = py + grip.y; hand_[2] = pz + grip.z;
             haveHand_ = true;
+        }
+    }
+}
+
+// game2 발 IK (화면에서만, 판정과 무관): 동작이 정한 발 자리를 실제 땅에 맞춘다.
+//   1) 마디마다 지금 자세의 월드(GLB, 몸 기준)를 구하고, 발목 아래 땅 높이를 엔진 SurfaceAt 으로 잰다 (몸 기준 땅 = p.z)
+//   2) 발목 높이 = 0.08 + (동작의 발목 높이 - 0.08) * 발 들림 배수 + 그 자리 땅 높이 차 (0.08 = 발바닥을 댄 발목 높이)
+//   3) 낮은 쪽 땅에 발이 닿도록 몸 전체를 내리고(골반), 허벅지-정강이 두 마디 IK 로 발목을 목표에 놓는다 (무릎은 원래 굽는 쪽)
+//   4) 발과 발가락은 동작의 방향 그대로 따라 옮긴다
+//   땅 높이 차와 골반은 부드럽게 따라가서 계단에서 튀지 않는다
+void Players::footIK(const Puppet& pu, Player* p, double* pose, const dhQuat& base, double dt) {
+    static const int kUp[2] = {12, 15}, kLeg[2] = {13, 16}, kFoot[2] = {14, 17}, kToe[2] = {18, 19};
+    const int n = pu.parts;
+    const bool on = footIK_ && !p->dead && p->jumpH <= 0 && p->jumpV <= 0;
+    Array<double> W(static_cast<size_t>(n) * 7);
+    for (int k = 0; k < n; k++) tmul(pose + k * 7, &pu.rest[static_cast<size_t>(k) * 7], &W[static_cast<size_t>(k) * 7]);
+    // 땅 높이 차 (몸 기준)
+    double want[2] = {0, 0};
+    for (int s = 0; s < 2 && on; s++) {
+        const double* a = &W[static_cast<size_t>(kFoot[s]) * 7];
+        const dhVector w = base.Rotate(dhVector(static_cast<float>(a[0]), static_cast<float>(-a[2]), static_cast<float>(a[1])));
+        const double g = world_.SurfaceAt(p->x + w.x, p->y + w.y, p->z + 0.45);
+        double d = g > -50 ? g - p->z : 0;
+        if (d > 0.45) d = 0.45;
+        if (d < -0.45) d = -0.45;
+        want[s] = d;
+    }
+    const double k = dt > 0 ? 1.0 - exp(-dt / 0.035) : 1.0;
+    p->ikL += (want[0] - p->ikL) * k;
+    p->ikR += (want[1] - p->ikR) * k;
+    const double dz[2] = {p->ikL, p->ikR};
+    double hipWant = dz[0] < dz[1] ? dz[0] : dz[1];
+    if (hipWant > 0) hipWant = 0;
+    p->ikHip += (hipWant - p->ikHip) * k;
+    double off = p->ikHip;
+    // 다리가 닿지 않으면(목표가 다리 길이보다 멀면) 그만큼은 바로 더 내린다 (무릎이 쭉 펴져 발이 땅에 못 닿는 일이 없게)
+    for (int s = 0; s < 2; s++) {
+        const double* H = &W[static_cast<size_t>(kUp[s]) * 7];
+        const double* K = &W[static_cast<size_t>(kLeg[s]) * 7];
+        const double* A = &W[static_cast<size_t>(kFoot[s]) * 7];
+        const double l1 = sqrt((K[0] - H[0]) * (K[0] - H[0]) + (K[1] - H[1]) * (K[1] - H[1]) + (K[2] - H[2]) * (K[2] - H[2]));
+        const double l2 = sqrt((A[0] - K[0]) * (A[0] - K[0]) + (A[1] - K[1]) * (A[1] - K[1]) + (A[2] - K[2]) * (A[2] - K[2]));
+        double lift = A[1] - 0.08;
+        if (lift > 0) lift *= footLift_;
+        const double ty = 0.08 + lift + dz[s], R = (l1 + l2) * 0.985;
+        const double h2 = (A[0] - H[0]) * (A[0] - H[0]) + (A[2] - H[2]) * (A[2] - H[2]);
+        if (h2 >= R * R) continue;
+        const double need = (H[1] - ty) - sqrt(R * R - h2);   // 골반을 이만큼 내려야 닿는다
+        if (need > 0 && -need < off) off = -need;
+    }
+    if (off < -0.5) off = -0.5;
+    if (fabs(off) < 1e-5 && fabs(dz[0]) < 1e-5 && fabs(dz[1]) < 1e-5 && fabs(footLift_ - 1.0) < 1e-6) return;
+    // 몸 전체를 내린다 (GLB 위 = +y)
+    for (int c = 0; c < n; c++) { pose[c * 7 + 1] += off; W[static_cast<size_t>(c) * 7 + 1] += off; }
+    for (int s = 0; s < 2; s++) {
+        double* H = &W[static_cast<size_t>(kUp[s]) * 7];
+        double* K = &W[static_cast<size_t>(kLeg[s]) * 7];
+        double* A = &W[static_cast<size_t>(kFoot[s]) * 7];
+        double* T0 = &W[static_cast<size_t>(kToe[s]) * 7];
+        const double restY = 0.08;   // 발바닥을 땅에 댄 발목 높이 (make_game2_rigs.js ANK)
+        // 목표 발목 (몸을 내리기 전 동작 기준 높이로 계산)
+        const double animY = A[1] - off;
+        double lift = animY - restY;
+        if (lift > 0) lift *= footLift_;
+        const double T[3] = {A[0], restY + lift + dz[s], A[2]};
+        double hk[3], ha[3], ht[3];
+        for (int c = 0; c < 3; c++) { hk[c] = K[c] - H[c]; ha[c] = A[c] - H[c]; ht[c] = T[c] - H[c]; }
+        const double l1 = sqrt(hk[0] * hk[0] + hk[1] * hk[1] + hk[2] * hk[2]);
+        double ka[3] = {A[0] - K[0], A[1] - K[1], A[2] - K[2]};
+        const double l2 = sqrt(ka[0] * ka[0] + ka[1] * ka[1] + ka[2] * ka[2]);
+        double d = sqrt(ht[0] * ht[0] + ht[1] * ht[1] + ht[2] * ht[2]);
+        if (l1 < 1e-4 || l2 < 1e-4 || d < 1e-4) continue;
+        const double dmax = (l1 + l2) * 0.999, dmin = fabs(l1 - l2) + 1e-3;
+        if (d > dmax) d = dmax;
+        if (d < dmin) d = dmin;
+        double u[3] = {ht[0], ht[1], ht[2]};
+        const double un = sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+        for (int c = 0; c < 3; c++) u[c] /= un;
+        // 무릎이 굽는 쪽: 지금 무릎이 엉덩이-발목 선에서 벗어난 쪽 (거의 펴져 있으면 몸 앞쪽)
+        double v[3], pr = hk[0] * u[0] + hk[1] * u[1] + hk[2] * u[2];
+        for (int c = 0; c < 3; c++) v[c] = hk[c] - pr * u[c];
+        double vn = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (vn < 1e-3) {   // 몸 앞쪽 = 골반 회전의 -Z (GLB 앞 -Z)
+            const double fwd[3] = {0, 0, -1};
+            qrot(&W[3], fwd, v);
+            pr = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
+            for (int c = 0; c < 3; c++) v[c] -= pr * u[c];
+            vn = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (vn < 1e-6) continue;
+        }
+        for (int c = 0; c < 3; c++) v[c] /= vn;
+        double ca = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d);
+        ca = ca > 1 ? 1 : (ca < -1 ? -1 : ca);
+        const double sa = sqrt(1 - ca * ca);
+        double Kn[3], Tn[3];
+        for (int c = 0; c < 3; c++) { Kn[c] = H[c] + l1 * (ca * u[c] + sa * v[c]); Tn[c] = H[c] + d * u[c]; }
+        // 허벅지: (K - H) -> (Kn - H) 로 돌린다. 정강이: 돌린 뒤의 (A - K) -> (Tn - Kn)
+        auto fromTo = [](const double* a, const double* b, double* q) {
+            double an = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), bn = sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+            const double x[3] = {a[0] / an, a[1] / an, a[2] / an}, y[3] = {b[0] / bn, b[1] / bn, b[2] / bn};
+            const double dt2 = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+            q[0] = x[1] * y[2] - x[2] * y[1]; q[1] = x[2] * y[0] - x[0] * y[2]; q[2] = x[0] * y[1] - x[1] * y[0]; q[3] = 1 + dt2;
+            const double qn = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+            if (qn < 1e-9) { q[0] = 1; q[1] = q[2] = q[3] = 0; return; }   // 정반대 (일어나지 않는다)
+            for (int c = 0; c < 4; c++) q[c] /= qn;
+        };
+        double q1[4], q2[4], tmp[4], kaR[3];
+        const double hkn[3] = {Kn[0] - H[0], Kn[1] - H[1], Kn[2] - H[2]};
+        fromTo(hk, hkn, q1);
+        qrot(q1, ka, kaR);
+        const double kt[3] = {Tn[0] - Kn[0], Tn[1] - Kn[1], Tn[2] - Kn[2]};
+        fromTo(kaR, kt, q2);
+        qmul(q1, H + 3, tmp); for (int c = 0; c < 4; c++) H[3 + c] = tmp[c];
+        double q21[4]; qmul(q2, q1, q21);
+        qmul(q21, K + 3, tmp); for (int c = 0; c < 4; c++) K[3 + c] = tmp[c];
+        for (int c = 0; c < 3; c++) K[c] = Kn[c];
+        const double mv[3] = {Tn[0] - A[0], Tn[1] - A[1], Tn[2] - A[2]};
+        for (int c = 0; c < 3; c++) { A[c] = Tn[c]; T0[c] += mv[c]; }   // 발·발가락은 방향 그대로 옮긴다
+        const int js[4] = {kUp[s], kLeg[s], kFoot[s], kToe[s]};
+        for (int j = 0; j < 4; j++) {   // 다시 동작 값으로: pose = W * rest^-1
+            double inv[7];
+            tinv(&pu.rest[static_cast<size_t>(js[j]) * 7], inv);
+            tmul(&W[static_cast<size_t>(js[j]) * 7], inv, pose + js[j] * 7);
         }
     }
 }
