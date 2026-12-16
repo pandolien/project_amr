@@ -2,6 +2,7 @@
 //   simul_main [옵션] [파일]      파일: .urdf .glb .gltf .stl .obj .dae
 //   Qt 로 빌드했으면 3D 뷰어 창을 띄우고, 아니면 파일 정보만 출력한다 (--info 와 같음).
 #include "CEnv/Sun.h"
+#include "CSimul/Prof.h"
 #include "CBase/File.h"
 #include "CSensor/Lidar.h"
 #include "CoreQt/QtString.h"
@@ -933,11 +934,12 @@ public:
         simManual_ = o.simulate > 0;
         QObject::connect(motors, &QAction::toggled, this, [this](bool on) { setMotorsOff(on); });
         simTimer_ = new QTimer(this);
+        simTimer_->setTimerType(Qt::PreciseTimer);
         simTimer_->setInterval(16);
         QObject::connect(simTimer_, &QTimer::timeout, this, [this]() {
             double dt = static_cast<double>(simClock_.restart()) / 1000.0;
             if (dt > 0.05) dt = 0.05;
-            stepSimulation(dt);
+            { SIMUL_PROF("stepSimulation"); stepSimulation(dt); }
             if (localPlay_ && playTimer_) localTick();   // game2: 캐릭터를 옮긴 바로 그 틱에 카메라도 옮긴다 (따로 돌면 화면이 떨린다)
         });
         motorsOff_ = false;
@@ -1405,10 +1407,18 @@ public:
         if (viewMenu_) { viewMenu_->addSeparator(); viewMenu_->addAction(pickAction_); }
         if (const simul::sim::Player* me = game_->World().Find(kMe))
             viewer_->SetCamera(dhVector(static_cast<float>(me->x), static_cast<float>(me->y), static_cast<float>(me->z + 1.4)), 7.0, me->yaw + 1.5707963, 0.35);
+        // 게임은 화면 한 장에 한 번: 그림을 내보낸 직후(frameSwapped) 캐릭터를 실제 흐른 시간만큼 움직이고 카메라를 같이 옮긴 뒤 다음 그림을 청한다.
+        // 예전에는 캐릭터(8 ms 타이머, 고정 1/60 s 틱)와 카메라(16 ms 타이머)가 따로 돌아서 화면 한 장마다 0~2 번씩 들쭉날쭉 움직였다 (버벅임).
+        if (runner_) runner_->SetFrameDriven(true);
+        frameClock_.start();
+        QObject::connect(viewer_, &QOpenGLWidget::frameSwapped, this, [this]() { gameFrame(); });
         playTimer_ = new QTimer(this);
+        playTimer_->setTimerType(Qt::PreciseTimer);   // 거친 타이머면 Windows 에서 15.6/31.2 ms 로 번갈아 깨어난다
         playTimer_->setInterval(16);
-        QObject::connect(playTimer_, &QTimer::timeout, this, [this]() { if (!simTimer_ || !simTimer_->isActive()) localTick(); });   // 시뮬레이션이 돌면 그쪽 틱에서 한다
+        // 화면이 안 그려질 때(창을 내렸을 때 등)만 타이머가 대신 돌린다
+        QObject::connect(playTimer_, &QTimer::timeout, this, [this]() { if (frameClock_.elapsed() > 100) gameFrame(); });
         playTimer_->start();
+        viewer_->SetFrameStatsVisible(true);   // FPS 와 그래픽 장치 이름을 화면 아래에 보인다 (버벅이면 이 숫자를 보면 된다)
         qApp->installEventFilter(this);
         viewer_->setFocus();
         viewer_->setMouseTracking(true);
@@ -1508,7 +1518,21 @@ public:
         particles_.Step(static_cast<float>(dt));
     }
 
+    // 게임 한 프레임: 캐릭터 한 틱 (실제 흐른 시간만큼) + 내 입력과 카메라. 시뮬레이션(로봇)이 돌면 그쪽 틱이 localTick 을 부른다
+    void gameFrame() {
+        frameClock_.restart();
+        if (simTimer_ && simTimer_->isActive()) return;
+        if (runner_ && runner_->FrameDriven()) runner_->Pump();
+        localTick();
+        viewer_->update();
+    }
     void localTick() {
+        SIMUL_PROF("localTick");
+        // 지난번부터 흐른 시간: 카메라 따라가기·돌기를 프레임 수가 아니라 시간에 맞춘다 (60 fps 기준 값과 같게)
+        double frameDt = camClock_.isValid() ? static_cast<double>(camClock_.nsecsElapsed()) / 1e9 : 1.0 / 60.0;
+        camClock_.start();
+        if (frameDt > 0.1) frameDt = 0.1;
+        const double f60 = frameDt * 60.0;
         simul::sim::Player* me = game_->World().Find(kMe);
         if (!me) return;
         if (lockId_) {   // 록온: 상대가 사라지거나 쓰러지거나 멀어지면 푼다. 아니면 카메라 방위각을 상대 쪽으로 돌린다
@@ -1520,12 +1544,12 @@ public:
                 double d = want - viewer_->CameraYaw();
                 while (d > 3.14159265358979) d -= 6.28318530717958;
                 while (d < -3.14159265358979) d += 6.28318530717958;
-                viewer_->SetCamera(viewer_->CameraTarget(), viewer_->CameraDistance(), viewer_->CameraYaw() + d * 0.2, viewer_->CameraPitch());
+                viewer_->SetCamera(viewer_->CameraTarget(), viewer_->CameraDistance(), viewer_->CameraYaw() + d * (1.0 - pow(0.8, f60)), viewer_->CameraPitch());
             }
         }
         // 보는 방향: 카메라 방위각(화면 위쪽 = (-cos, -sin))을 몸 방향(앞 = (sin, -cos))으로
         const double turn = (playKeys_.contains(Qt::Key_Left) ? 1.0 : 0.0) - (playKeys_.contains(Qt::Key_Right) ? 1.0 : 0.0);
-        double camYaw = viewer_->CameraYaw() + turn * 0.03;
+        double camYaw = viewer_->CameraYaw() + turn * 0.03 * f60;
         const double yaw = camYaw - 1.5707963;
         const int fwd = (playKeys_.contains(Qt::Key_W) ? 1 : 0) - (playKeys_.contains(Qt::Key_S) ? 1 : 0);
         const int side = (playKeys_.contains(Qt::Key_D) ? 1 : 0) - (playKeys_.contains(Qt::Key_A) ? 1 : 0);
@@ -1561,9 +1585,9 @@ public:
             want.y += static_cast<float>(dy * 0.3);
             want.z += static_cast<float>((lk->z - lk->jumpH - (me->z - me->jumpH)) * 0.3);
             const double wantDist = qBound(lockBaseDist_, lockBaseDist_ + sep * 0.5, 20.0 > lockBaseDist_ ? 20.0 : lockBaseDist_);
-            dist += (wantDist - dist) * 0.15;
+            dist += (wantDist - dist) * (1.0 - pow(0.85, f60));
         }
-        const float k = 0.35f;
+        const float k = static_cast<float>(1.0 - pow(0.65, f60));   // 60 fps 에서 0.35
         viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), dist, camYaw, viewer_->CameraPitch());
         stepParticles(me);
         if (skillFx_) { if (skillFx_->size() != viewer_->size()) skillFx_->resize(viewer_->size()); skillFx_->update(); }
@@ -2672,6 +2696,8 @@ private:
     int lockId_ = 0;                  // game2: 록온한 상대 (0 이면 없음)          // game2: 마우스를 잡아 두고 움직인 만큼 시점을 돌린다   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
     QMenu* viewMenu_ = nullptr;
     int playTick_ = 0;
+    QElapsedTimer frameClock_;   // 게임 프레임을 마지막으로 돌린 때 (화면이 멈추면 타이머가 대신)
+    QElapsedTimer camClock_;     // localTick 사이 시간
     GameLink* link_ = nullptr;
     int gameTick_ = 0;
     ObjectInfoPanel* objPanel_ = nullptr;

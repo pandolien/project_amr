@@ -3,6 +3,7 @@
 #include <QDateTime>
 
 #include "CoreQt/ModelViewer.h"
+#include "CSimul/Prof.h"
 #include "CoreQt/QtString.h"
 
 using simul::String;
@@ -100,6 +101,7 @@ void ViewerBackend::ReadCollisions(simul::Array<ContactInfo>* out) const {
 }
 
 SimulRunner::SimulRunner(Engine* engine, QObject* parent) : QObject(parent), engine_(engine), timer_(new QTimer(this)), dt_(1.0 / 60.0), lastMs_(0), carry_(0.0) {
+    timer_->setTimerType(Qt::PreciseTimer);   // Windows 의 기본(거친) 타이머는 15.6 ms 단위라 8/16 ms 가 들쭉날쭉해진다: 틱이 한 프레임에 0, 1, 2 번씩 섞여 화면이 버벅인다
     timer_->setInterval(8);   // dt 보다 잘게 깨어나서 실제 흐른 시간만큼 틱을 낸다
     connect(timer_, &QTimer::timeout, this, &SimulRunner::onTimer);
 }
@@ -111,11 +113,11 @@ void SimulRunner::SetRate(double hz) {
 }
 
 void SimulRunner::Start() {
-    if (timer_->isActive()) return;
+    if (timer_->isActive() || (frameDriven_ && engine_->Running())) return;
     engine_->Start();
     lastMs_ = QDateTime::currentMSecsSinceEpoch();
     carry_ = 0.0;
-    timer_->start();
+    if (!frameDriven_) timer_->start();
     emit started();
 }
 
@@ -134,7 +136,32 @@ void SimulRunner::StepOnce() {
     else emit ticked(engine_->Time());
 }
 
+void SimulRunner::SetFrameDriven(bool on) {
+    frameDriven_ = on;
+    lastMs_ = QDateTime::currentMSecsSinceEpoch();
+    carry_ = 0.0;
+    if (on) timer_->stop();
+    else if (engine_->Running() && !timer_->isActive()) timer_->start();
+}
+
+void SimulRunner::Pump() {
+    if (!frameDriven_ || !engine_->Running()) return;
+    SIMUL_PROF("SimulRunner pump");
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    double dt = static_cast<double>(now - lastMs_) / 1000.0;
+    if (dt < 0.002) return;   // 같은 순간에 두 번 불렸다
+    lastMs_ = now;
+    if (dt > 0.05) dt = 0.05;  // 창을 끌거나 멈췄다 돌아오면 한 번에 크게 뛰지 않게
+    String err;
+    if (!engine_->Step(dt, &err)) {
+        emit stepFailed(simulqt::ToQ(err));
+        return;
+    }
+    emit ticked(engine_->Time());
+}
+
 void SimulRunner::onTimer() {
+    SIMUL_PROF("SimulRunner tick");
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     carry_ += static_cast<double>(now - lastMs_) / 1000.0;
     lastMs_ = now;

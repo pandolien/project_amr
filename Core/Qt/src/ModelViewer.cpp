@@ -1,6 +1,7 @@
 #include "CKinematics/IK.h"
 #include "CoreQt/QtString.h"
 #include "CoreQt/ModelViewer.h"
+#include "CSimul/Prof.h"
 #include "CSimul/Particles.h"
 
 #include <string.h>
@@ -63,6 +64,11 @@ const char* kFragmentShader =
     "uniform mat4 uLightFromView;\n"    // 카메라 좌표 -> 태양 쪽 클립 좌표
     "uniform float uShadowTexel;\n"     // 그림자 맵 한 칸의 월드 크기 (m)
     "uniform float uShadowInv;\n"       // 1 / 그림자 맵 크기
+    "uniform sampler2D uShadowMap2;\n"  // 둘째 그림자 맵: 움직이는 물체(캐릭터)만, 카메라 둘레 좁은 범위를 촘촘하게 (첫째는 정적인 물체를 한 번 구워 둔 것)
+    "uniform float uShadowOn2;\n"
+    "uniform mat4 uLightFromView2;\n"
+    "uniform float uShadowTexel2;\n"
+    "uniform float uShadowInv2;\n"
     "uniform float uCatcher;\n"         // 1 이면 바닥 그림자 받이: 그림자인 곳만 반투명 검정으로 그린다 (바닥 모델이 없어도 그림자가 보이게)
     "uniform float uUseTex;\n"   // 1 이면 기본 색 텍스처를 곱한다
     "uniform float uUseVC;\n"    // 1 이면 정점 색을 곱한다
@@ -78,22 +84,28 @@ const char* kFragmentShader =
     "    return dot(c, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0));\n"
     "}\n"
     // 그림자: 1 = 태양빛을 다 받음, 0 = 완전히 가려짐. 표면을 법선 쪽으로 조금 밀고(비스듬할수록 더), 3x3 칸을 평균해 가장자리를 부드럽게 한다.
-    "float shadowFactor(vec3 N, vec3 L) {\n"
-    "    if (uShadowOn < 0.5) return 1.0;\n"
-    "    float ndl = clamp(dot(N, L), 0.0, 1.0);\n"
-    "    vec3 p = vP + N * (uShadowTexel * (0.7 + 2.0 * (1.0 - ndl)));\n"
-    "    vec4 q = uLightFromView * vec4(p, 1.0);\n"
+    "float shadowOne(sampler2D map, mat4 lightFromView, float texel, float inv, vec3 N, float ndl) {\n"
+    "    vec3 p = vP + N * (texel * (0.7 + 2.0 * (1.0 - ndl)));\n"
+    "    vec4 q = lightFromView * vec4(p, 1.0);\n"
     "    vec3 c = q.xyz / q.w * 0.5 + 0.5;\n"
     "    if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;\n"
     "    float bias = 0.0004 + 0.0015 * (1.0 - ndl);\n"
     "    float lit = 0.0;\n"
     "    for (int i = -1; i <= 1; i++) {\n"
     "        for (int j = -1; j <= 1; j++) {\n"
-    "            float d = unpackDepth(texture2D(uShadowMap, c.xy + vec2(float(i), float(j)) * uShadowInv));\n"
+    "            float d = unpackDepth(texture2D(map, c.xy + vec2(float(i), float(j)) * inv));\n"
     "            lit += (c.z - bias <= d) ? 1.0 : 0.0;\n"
     "        }\n"
     "    }\n"
     "    return lit / 9.0;\n"
+    "}\n"
+    // 두 맵 중 더 어두운 쪽: 정적인 물체의 그림자(구워 둔 맵) + 움직이는 물체의 그림자(매 프레임, 좁은 범위)
+    "float shadowFactor(vec3 N, vec3 L) {\n"
+    "    float ndl = clamp(dot(N, L), 0.0, 1.0);\n"
+    "    float s = 1.0;\n"
+    "    if (uShadowOn > 0.5) s = shadowOne(uShadowMap, uLightFromView, uShadowTexel, uShadowInv, N, ndl);\n"
+    "    if (uShadowOn2 > 0.5 && s > 0.0) s = min(s, shadowOne(uShadowMap2, uLightFromView2, uShadowTexel2, uShadowInv2, N, ndl));\n"
+    "    return s;\n"
     "}\n"
     "\n"
     // ---- PBR 의 세 항 ----
@@ -135,7 +147,7 @@ const char* kFragmentShader =
     "\n"
     "void main() {\n"
     "    if (uCatcher > 0.5) {\n"
-    "        float s = uShadowOn > 0.5 ? shadowFactor(normalize(uUp), uSunDir) : 1.0;\n"
+    "        float s = (uShadowOn > 0.5 || uShadowOn2 > 0.5) ? shadowFactor(normalize(uUp), uSunDir) : 1.0;\n"
     "        if (s > 0.999) discard;\n"
     "        gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - s) * 0.30);\n"
     "        return;\n"
@@ -299,7 +311,9 @@ const char* kSkyFragmentShader =
     "    gl_FragColor = vec4(col, 1.0);\n"
     "}\n";
 
-const int kShadowMapSize = 2048;
+const int kShadowStaticSize = 4096;     // 정적인 것을 한 번 구워 두는 그림자 맵 (장면 전체)
+const int kShadowDynamicSize = 1024;    // 움직이는 것만 매 프레임 그리는 그림자 맵 (카메라 둘레)
+const float kShadowDynamicRadius = 20.0f;   // 그 범위의 반지름 (m). 카메라가 멀면 거리의 1.5 배
 
 QMatrix4x4 ToQt(const dhMat& m) {
     return QMatrix4x4(m.v).transposed();  // QMatrix4x4(float*) 는 행 우선, dhMat 은 열 우선
@@ -365,6 +379,7 @@ ModelViewer::ModelViewer(QWidget* parent)
     fallClock_.start();
     QObject::connect(fallTimer_, &QTimer::timeout, this, [this]() {
         const double dt = static_cast<double>(fallClock_.restart()) / 1000.0;
+        SIMUL_PROF("StepFall");
         StepFall(dt);
     });
     fallTimer_->start();
@@ -382,6 +397,8 @@ ModelViewer::~ModelViewer() {
     prog_.reset();
     shadowProg_.reset();
     shadowFbo_.reset();
+    shadowDynFbo_.reset();
+    shadowStaticOk_ = false;
     skyProg_.reset();
     doneCurrent();
 }
@@ -1329,14 +1346,14 @@ void ModelViewer::SetModelPose(int index, const dhMat& pose) {
 void ModelViewer::EndPoseBatch() {
     if (poseBatch_ > 0) poseBatch_--;
     if (poseBatch_ > 0 || !poseDirty_) return;
+    SIMUL_PROF("EndPoseBatch");
     poseDirty_ = false;
-    linkT_ = robot_.LinkTransforms(q_);
+    { SIMUL_PROF(" .LinkTransforms"); linkT_ = robot_.LinkTransforms(q_); }
     minZValid_ = false; modelSigDirty_ = true;
-    recomputeCollisions();
-    updateBounds();
+    { SIMUL_PROF(" .recomputeCollisions"); recomputeCollisions(); }
+    { SIMUL_PROF(" .updateBounds"); updateBounds(); }
     update();
-    emit modelChanged();
-    emit objectMoved();
+    { SIMUL_PROF(" .signals"); emit modelChanged(); emit objectMoved(); }
 }
 
 dhMat ModelViewer::ModelPose(int index) const {
@@ -1419,15 +1436,22 @@ void ModelViewer::updateBounds() {
     bool any = false;
     for (size_t i = 0; i < items_.size(); i++) {
         const Item& it = *items_[i];
+        if (it.data.size() < 6) continue;
         dhMat m = it.base;
         if (it.link >= 0 && static_cast<size_t>(it.link) < linkT_.size()) m = linkT_[static_cast<size_t>(it.link)] * it.base;
-        for (size_t v = 0; v + 5 < it.data.size(); v += 6) {
+        // 꼭짓점을 모두 옮겨 보지 않고 primitive 의 경계 상자 모서리 8 개만 옮긴다 (틱마다 불려서, 큰 맵이면 꼭짓점 전체를 훑는 데 1 ms 넘게 걸렸다).
+        // 회전하면 상자가 조금 커질 수 있지만, 격자 칸과 카메라 맞춤에 쓰는 값이라 충분하다.
+        itemBox(it);
+        for (int c = 0; c < 8; c++) {
+            const float p[3] = {(c & 1) ? it.boxHi[0] : it.boxLo[0], (c & 2) ? it.boxHi[1] : it.boxLo[1], (c & 4) ? it.boxHi[2] : it.boxLo[2]};
             float o[3];
-            Transform(m, &it.data[v], o);
+            Transform(m, p, o);
             for (int k = 0; k < 3; k++) { mn[k] = simul::Min(mn[k], o[k]); mx[k] = simul::Max(mx[k], o[k]); }
-            any = true;
         }
+        any = true;
     }
+    const QVector3D oldCenter = center_;
+    const float oldExtent[3] = {extent_[0], extent_[1], extent_[2]};
     if (!any) {
         center_ = QVector3D(0, 0, 0);
         radius_ = 1.0f;
@@ -1438,6 +1462,8 @@ void ModelViewer::updateBounds() {
         const float d = simul::Sqrt(extent_[0] * extent_[0] + extent_[1] * extent_[1] + extent_[2] * extent_[2]);
         radius_ = simul::Max(d * 0.5f, 1e-4f);
     }
+    if (boundsInit_ && center_ == oldCenter && extent_[0] == oldExtent[0] && extent_[1] == oldExtent[1] && extent_[2] == oldExtent[2]) return;   // 그대로면 격자와 글자를 다시 만들지 않는다
+    boundsInit_ = true;
     rebuildGrid();
     refreshScaleInfo();
 }
@@ -1514,7 +1540,7 @@ void ModelViewer::refreshScaleInfo() {
     scaleInfo_->setVisible(show);
     if (!show) return;
     QString text = QString::fromUtf8("격자 한 칸 %1  ·  카메라 거리 %2").arg(LengthText(static_cast<double>(gridCell_)), LengthText(static_cast<double>(dist_)));
-    if (frameStatsVisible_) text += QString::fromUtf8("  ·  %1 FPS, 그리기 %2 ms").arg(fps_, 0, 'f', 0).arg(paintMs_, 0, 'f', 1);
+    if (frameStatsVisible_) text += QString::fromUtf8("  ·  %1 FPS, 그리기 %2 ms  ·  %3").arg(fps_, 0, 'f', 0).arg(paintMs_, 0, 'f', 1).arg(glInfo_);
     if (scaleInfo_->text() != text) scaleInfo_->setText(text);
     scaleInfo_->adjustSize();
     scaleInfo_->move(8, height() - scaleInfo_->height() - 8);
@@ -1578,6 +1604,9 @@ void ModelViewer::initializeGL() {
     prog_->bindAttributeLocation("aUV", 2);
     prog_->bindAttributeLocation("aVColor", 3);
     const bool linked = prog_->link();
+    // 어떤 그래픽 장치로 그리는지 (내장/외장 GPU, 또는 소프트웨어 렌더러면 아주 느리다: "llvmpipe", "Software", "GDI Generic", "Basic Render")
+    glInfo_ = QString::fromLatin1(reinterpret_cast<const char*>(glGetString(GL_RENDERER))) + QString::fromUtf8(" / OpenGL ") + QString::fromLatin1(reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+    fprintf(stderr, "그래픽: %s / %s\n", reinterpret_cast<const char*>(glGetString(GL_VENDOR)), glInfo_.toUtf8().constData());
     shaderLog_ = prog_->log();   // 컴파일/링크 경고와 오류 (드라이버마다 문법을 다르게 받아들여서 화면이 비는 원인을 찾는 데 쓴다)
     if (!linked) {
         const QString glInfo = QString::fromUtf8("OpenGL: %1 / %2 / %3").arg(QString::fromLatin1(reinterpret_cast<const char*>(glGetString(GL_VENDOR))))
@@ -2065,72 +2094,109 @@ void ModelViewer::SetShadowsEnabled(bool on) {
     update();
 }
 
-void ModelViewer::shadowBounds(QVector3D* center, float* radius) const {
-    float mn[3] = {simul::kFloatMax, simul::kFloatMax, simul::kFloatMax};
-    float mx[3] = {-mn[0], -mn[1], -mn[2]};
-    bool any = false;
+// primitive 의 (base 좌표) 경계 상자. 메시는 바뀌지 않으므로 한 번만 계산한다
+void ModelViewer::itemBox(const Item& it) const {
+    if (it.boxOk) return;
+    for (int k = 0; k < 3; k++) { it.boxLo[k] = simul::kFloatMax; it.boxHi[k] = -simul::kFloatMax; }
+    for (size_t v = 0; v + 5 < it.data.size(); v += 6)
+        for (int k = 0; k < 3; k++) { it.boxLo[k] = simul::Min(it.boxLo[k], it.data[v + static_cast<size_t>(k)]); it.boxHi[k] = simul::Max(it.boxHi[k], it.data[v + static_cast<size_t>(k)]); }
+    it.boxOk = true;
+}
+
+// 그림자를 드리울 수 있는 primitive 인가 (불투명, 버퍼 있음)
+bool ModelViewer::castsShadow(const Item& it) {
+    if (it.color[3] < 0.99f || !it.vbo.isCreated() || !it.ibo.isCreated() || it.data.size() < 6) return false;
+    if (it.alphaMode == 2 && (it.tex || it.hasVertexColor)) return false;   // 반투명은 그림자를 드리우지 않는다
+    return true;
+}
+
+// 태양 쪽 좌표(빛 시점)에서 primitive 들의 경계 상자: lo/hi 의 x, y 는 빛에 수직인 평면, z 는 빛 쪽으로의 거리 (-z 가 멀다)
+void ModelViewer::shadowBounds(const QMatrix4x4& lightView, bool dynamicOnly, const QVector3D* sphereC, float sphereR, float lo[3], float hi[3], bool* any) const {
+    *any = false;
+    for (int k = 0; k < 3; k++) { lo[k] = simul::kFloatMax; hi[k] = -simul::kFloatMax; }
     for (size_t i = 0; i < items_.size(); i++) {
         const Item& it = *items_[i];
-        if (it.color[3] < 0.99f || !it.vbo.isCreated() || !it.ibo.isCreated() || it.data.size() < 6) continue;
-        if (!it.boxOk) {
-            for (int k = 0; k < 3; k++) { it.boxLo[k] = simul::kFloatMax; it.boxHi[k] = -simul::kFloatMax; }
-            for (size_t v = 0; v + 5 < it.data.size(); v += 6)
-                for (int k = 0; k < 3; k++) { it.boxLo[k] = simul::Min(it.boxLo[k], it.data[v + static_cast<size_t>(k)]); it.boxHi[k] = simul::Max(it.boxHi[k], it.data[v + static_cast<size_t>(k)]); }
-            it.boxOk = true;
-        }
+        if (!castsShadow(it) || it.shadowDynamic != dynamicOnly) continue;
+        itemBox(it);
         const dhMat m = itemWorld(it);
+        float wlo[3] = {simul::kFloatMax, simul::kFloatMax, simul::kFloatMax}, whi[3] = {-simul::kFloatMax, -simul::kFloatMax, -simul::kFloatMax};
+        QVector3D pts[8];
         for (int c = 0; c < 8; c++) {
             const float p[3] = {(c & 1) ? it.boxHi[0] : it.boxLo[0], (c & 2) ? it.boxHi[1] : it.boxLo[1], (c & 4) ? it.boxHi[2] : it.boxLo[2]};
             float o[3];
             Transform(m, p, o);
-            for (int k = 0; k < 3; k++) { mn[k] = simul::Min(mn[k], o[k]); mx[k] = simul::Max(mx[k], o[k]); }
-            any = true;
+            for (int k = 0; k < 3; k++) { wlo[k] = simul::Min(wlo[k], o[k]); whi[k] = simul::Max(whi[k], o[k]); }
+            pts[c] = QVector3D(o[0], o[1], o[2]);
         }
+        if (sphereC) {   // 좁은 범위 밖의 물체는 뺀다
+            float d2 = 0.0f;
+            const float cc[3] = {sphereC->x(), sphereC->y(), sphereC->z()};
+            for (int k = 0; k < 3; k++) {
+                const float e = cc[k] < wlo[k] ? wlo[k] - cc[k] : (cc[k] > whi[k] ? cc[k] - whi[k] : 0.0f);
+                d2 += e * e;
+            }
+            if (d2 > sphereR * sphereR) continue;
+        }
+        for (int c = 0; c < 8; c++) {
+            const QVector3D q = lightView.map(pts[c]);
+            lo[0] = simul::Min(lo[0], q.x()); hi[0] = simul::Max(hi[0], q.x());
+            lo[1] = simul::Min(lo[1], q.y()); hi[1] = simul::Max(hi[1], q.y());
+            lo[2] = simul::Min(lo[2], q.z()); hi[2] = simul::Max(hi[2], q.z());
+        }
+        *any = true;
     }
-    if (!any) {
-        *center = QVector3D(0, 0, 0);
-        *radius = 0.0f;
-        return;
-    }
-    *center = QVector3D((mn[0] + mx[0]) * 0.5f, (mn[1] + mx[1]) * 0.5f, (mn[2] + mx[2]) * 0.5f);
-    const float dx = mx[0] - mn[0], dy = mx[1] - mn[1], dz = mx[2] - mn[2];
-    *radius = simul::Sqrt(dx * dx + dy * dy + dz * dz) * 0.5f;
 }
 
-// 태양 쪽에서 본 깊이를 그려 둔다. 그린 뒤에는 그림자 맵을 텍스처 1번에 걸고 메인 셰이더의 uniform 을 채운다.
-bool ModelViewer::renderShadowMap(const QMatrix4x4& view, const SunLighting& sun) {
-    if (!shadows_ || !sun.on || sun.sunK <= 0.001f || !shadowProg_ || !shadowProg_->isLinked()) return false;
-    QVector3D c;
-    float R = 0.0f;
-    shadowBounds(&c, &R);
-    if (!(R > 1e-5f)) return false;
-    R *= 1.02f;
-    QVector3D dir(sunState_.direction.x, sunState_.direction.y, sunState_.direction.z);
-    if (dir.length() < 1e-6f) return false;
-    dir.normalize();
-    if (dir.z() <= 0.0f) return false;   // 태양이 수평선 아래
-    if (!shadowFbo_ || shadowFbo_->width() != kShadowMapSize) {
-        shadowFbo_.reset(new QOpenGLFramebufferObject(kShadowMapSize, kShadowMapSize, QOpenGLFramebufferObject::Depth));
-        if (!shadowFbo_->isValid()) {
-            shadowFbo_.reset();
-            return false;
+// 어떤 primitive 가 움직이는지 본다: 월드 자세가 최근(약 1 초) 안에 바뀐 것은 "움직이는 것" 이다.
+// 정적인 것의 모임이 바뀌면(처음, 모델을 더하거나 빼거나 옮김) true: 구워 둔 그림자를 다시 굽는다.
+bool ModelViewer::classifyShadowItems() {
+    shadowFrame_++;
+    bool changed = false;
+    for (size_t i = 0; i < items_.size(); i++) {
+        Item& it = *items_[i];
+        const dhMat m = itemWorld(it);
+        if (!it.worldSeen || memcmp(it.lastWorld, m.v, sizeof(it.lastWorld)) != 0) {
+            if (it.worldSeen) it.movedFrame = shadowFrame_;   // 처음 본 것은 정적이라고 본다
+            memcpy(it.lastWorld, m.v, sizeof(it.lastWorld));
+            if (it.worldSeen && !it.shadowDynamic) changed = true;   // 정적이던 것이 움직였다: 구운 그림자에서 빼야 한다
+            it.worldSeen = true;
         }
-        glBindTexture(GL_TEXTURE_2D, shadowFbo_->texture());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);   // 깊이를 나눠 담았으니 섞이면 안 된다
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        const bool dyn = it.movedFrame > 0 && shadowFrame_ - it.movedFrame < 60;
+        if (dyn != it.shadowDynamic) {
+            it.shadowDynamic = dyn;
+            changed = true;
+        }
     }
-    QMatrix4x4 lv;
-    lv.lookAt(c + dir * R, c, (dir.z() > 0.99f || dir.z() < -0.99f) ? QVector3D(0.0f, 1.0f, 0.0f) : QVector3D(0.0f, 0.0f, 1.0f));
-    QMatrix4x4 lp;
-    lp.ortho(-R, R, -R, R, 0.0f, 2.0f * R);
-    const QMatrix4x4 lightVP = lp * lv;
+    if (items_.size() != shadowItemCount_) {
+        shadowItemCount_ = items_.size();
+        changed = true;
+    }
+    return changed;
+}
 
-    GLint vp[4];
-    glGetIntegerv(GL_VIEWPORT, vp);
-    shadowFbo_->bind();
-    glViewport(0, 0, kShadowMapSize, kShadowMapSize);
+// 깊이를 RGBA8 에 나눠 담는 그림자 맵 하나를 만든다 (크기가 안 되면 줄여서)
+static bool MakeShadowFbo(simul::UniquePtr<QOpenGLFramebufferObject>* fbo, int size) {
+    if (*fbo && (*fbo)->width() == size) return true;
+    for (int s = size; s >= 1024; s /= 2) {
+        fbo->reset(new QOpenGLFramebufferObject(s, s, QOpenGLFramebufferObject::Depth));
+        if ((*fbo)->isValid()) break;
+        fbo->reset();
+    }
+    if (!*fbo) return false;
+    QOpenGLFunctions* f = QOpenGLContext::currentContext()->functions();
+    f->glBindTexture(GL_TEXTURE_2D, (*fbo)->texture());
+    f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);   // 깊이를 나눠 담았으니 섞이면 안 된다
+    f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return true;
+}
+
+// 빛 시점의 상자(lo..hi)를 그림자 맵 하나에 그린다. dynamicOnly 와 같은 종류의 primitive 만, sphereC 가 있으면 그 둘레만.
+void ModelViewer::drawShadowPass(QOpenGLFramebufferObject* fbo, const QMatrix4x4& lightVP, bool dynamicOnly, const QVector3D* sphereC, float sphereR) {
+    const int size = fbo->width();
+    fbo->bind();
+    glViewport(0, 0, size, size);
     glClearColor(1.0f, 1.0f, 1.0f, 1.0f);   // 깊이 1 (아주 멀다)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_BLEND);
@@ -2138,11 +2204,29 @@ bool ModelViewer::renderShadowMap(const QMatrix4x4& view, const SunLighting& sun
     glPolygonOffset(2.0f, 4.0f);
     shadowProg_->bind();
     shadowProg_->enableAttributeArray(0);
+    const int locMVP = shadowProg_->uniformLocation("uLightMVP");
     for (size_t i = 0; i < items_.size(); i++) {
         Item& it = *items_[i];
-        if (it.color[3] < 0.99f || !it.vbo.isCreated() || !it.ibo.isCreated()) continue;
-        if (it.alphaMode == 2 && (it.tex || it.hasVertexColor)) continue;   // 반투명은 그림자를 드리우지 않는다
-        shadowProg_->setUniformValue("uLightMVP", lightVP * ToQt(itemWorld(it)));
+        if (!castsShadow(it) || it.shadowDynamic != dynamicOnly) continue;
+        const dhMat m = itemWorld(it);
+        if (sphereC) {
+            itemBox(it);
+            float d2 = 0.0f;
+            const float cc[3] = {sphereC->x(), sphereC->y(), sphereC->z()};
+            float wlo[3] = {simul::kFloatMax, simul::kFloatMax, simul::kFloatMax}, whi[3] = {-simul::kFloatMax, -simul::kFloatMax, -simul::kFloatMax};
+            for (int c = 0; c < 8; c++) {
+                const float p[3] = {(c & 1) ? it.boxHi[0] : it.boxLo[0], (c & 2) ? it.boxHi[1] : it.boxLo[1], (c & 4) ? it.boxHi[2] : it.boxLo[2]};
+                float o[3];
+                Transform(m, p, o);
+                for (int k = 0; k < 3; k++) { wlo[k] = simul::Min(wlo[k], o[k]); whi[k] = simul::Max(whi[k], o[k]); }
+            }
+            for (int k = 0; k < 3; k++) {
+                const float e = cc[k] < wlo[k] ? wlo[k] - cc[k] : (cc[k] > whi[k] ? cc[k] - whi[k] : 0.0f);
+                d2 += e * e;
+            }
+            if (d2 > sphereR * sphereR) continue;
+        }
+        shadowProg_->setUniformValue(locMVP, lightVP * ToQt(m));
         it.vbo.bind();
         it.ibo.bind();
         shadowProg_->setAttributeBuffer(0, GL_FLOAT, 0, 3, 6 * static_cast<int>(sizeof(float)));
@@ -2154,19 +2238,104 @@ bool ModelViewer::renderShadowMap(const QMatrix4x4& view, const SunLighting& sun
     shadowProg_->release();
     glDisable(GL_POLYGON_OFFSET_FILL);
     glEnable(GL_BLEND);
+}
+
+// 빛 시점 상자 -> 빛 쪽 클립 변환. 가로세로는 맵 한 칸 단위로 맞춰서(snap) 카메라가 움직여도 그림자 가장자리가 반짝이지 않게 한다
+static QMatrix4x4 LightProjection(const QMatrix4x4& lightView, const float lo[3], const float hi[3], int size, float* texel) {
+    float half = simul::Max(hi[0] - lo[0], hi[1] - lo[1]) * 0.5f * 1.02f + 0.05f;
+    const float t = 2.0f * half / static_cast<float>(size);
+    float cx = (lo[0] + hi[0]) * 0.5f, cy = (lo[1] + hi[1]) * 0.5f;
+    cx = floorf(cx / t) * t;
+    cy = floorf(cy / t) * t;
+    half += t;   // 맞추며 밀린 만큼 넉넉히
+    const float zn = -hi[2] - 1.0f, zf = -lo[2] + 1.0f;   // 카메라 좌표는 -z 쪽을 본다
+    QMatrix4x4 lp;
+    lp.ortho(cx - half, cx + half, cy - half, cy + half, zn, zf);
+    *texel = 2.0f * half / static_cast<float>(size);
+    return lp * lightView;
+}
+
+// 태양 그림자. 태양은 (게임 중에는) 움직이지 않으므로 둘로 나눠 그린다:
+//  1) 정적인 것(지형, 건물 ...)의 그림자 맵: 장면 전체를 한 번 구워 두고, 태양이나 정적인 것이 바뀔 때만 다시 굽는다.
+//  2) 움직이는 것(캐릭터, 무기 ...)의 그림자 맵: 매 프레임, 카메라가 보는 곳 둘레의 좁은 범위만 작은 맵에 그린다.
+// 셰이더는 두 맵 중 더 어두운 쪽을 쓴다. 그린 뒤에는 맵을 텍스처 1, 2 번에 걸고 메인 셰이더 uniform 을 채운다.
+bool ModelViewer::renderShadowMap(const QMatrix4x4& view, const SunLighting& sun) {
+    if (!shadows_ || !sun.on || sun.sunK <= 0.001f || !shadowProg_ || !shadowProg_->isLinked()) return false;
+    QVector3D dir(sunState_.direction.x, sunState_.direction.y, sunState_.direction.z);
+    if (dir.length() < 1e-6f) return false;
+    dir.normalize();
+    if (dir.z() <= 0.0f) return false;   // 태양이 수평선 아래
+    QMatrix4x4 lv;   // 빛 시점: 원점에서 태양 반대쪽을 본다 (평행광이라 위치는 상관없다. 고정해 두어야 칸 맞춤이 흔들리지 않는다)
+    lv.lookAt(dir, QVector3D(0.0f, 0.0f, 0.0f), (dir.z() > 0.99f) ? QVector3D(0.0f, 1.0f, 0.0f) : QVector3D(0.0f, 0.0f, 1.0f));
+
+    bool staticDirty = classifyShadowItems();
+    if ((dir - shadowSunDir_).length() > 1e-5f) { shadowSunDir_ = dir; staticDirty = true; }
+    GLint vp[4];
+    glGetIntegerv(GL_VIEWPORT, vp);
+
+    // 1) 정적인 것: 바뀌었을 때만 굽는다
+    if (staticDirty || !shadowStaticOk_) {
+        SIMUL_PROF(" .shadow bake (static)");
+        float lo[3], hi[3];
+        bool any = false;
+        shadowBounds(lv, false, nullptr, 0.0f, lo, hi, &any);
+        shadowStaticOk_ = false;
+        if (any && MakeShadowFbo(&shadowFbo_, kShadowStaticSize)) {
+            shadowStaticVP_ = LightProjection(lv, lo, hi, shadowFbo_->width(), &shadowStaticTexel_);
+            drawShadowPass(shadowFbo_.get(), shadowStaticVP_, false, nullptr, 0.0f);
+            shadowStaticOk_ = true;
+            shadowBakes_++;
+        }
+    }
+    // 2) 움직이는 것: 카메라 둘레만, 매 프레임
+    bool dynOk = false;
+    QMatrix4x4 dynVP;
+    float dynTexel = 0.0f;
+    {
+        SIMUL_PROF(" .shadow dynamic");
+        const QVector3D c = target_;
+        const float R = simul::Max(kShadowDynamicRadius, dist_ * 1.5f);
+        float lo[3], hi[3];
+        bool any = false;
+        shadowBounds(lv, true, &c, R, lo, hi, &any);
+        if (any && MakeShadowFbo(&shadowDynFbo_, kShadowDynamicSize)) {
+            // 범위는 언제나 같은 크기(지름 2R)로: 캐릭터 몇 명이 모였는지에 따라 칸 크기가 바뀌면 그림자가 출렁인다
+            const QVector3D lc = lv.map(c);
+            float blo[3] = {lc.x() - R, lc.y() - R, lo[2]}, bhi[3] = {lc.x() + R, lc.y() + R, hi[2]};
+            dynVP = LightProjection(lv, blo, bhi, shadowDynFbo_->width(), &dynTexel);
+            drawShadowPass(shadowDynFbo_.get(), dynVP, true, &c, R);
+            dynOk = true;
+        }
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
     glViewport(vp[0], vp[1], vp[2], vp[3]);
+    if (!shadowStaticOk_ && !dynOk) {
+        prog_->bind();
+        return false;
+    }
 
-    // 메인 셰이더: 그림자 맵은 텍스처 1번 (0번은 재질 텍스처)
+    // 메인 셰이더: 그림자 맵은 텍스처 1, 2 번 (0번은 재질 텍스처)
     prog_->bind();   // shadowProg_->release() 가 프로그램을 0 으로 돌려놓았다
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, shadowFbo_->texture());
+    const QMatrix4x4 viewInv = view.inverted();
+    if (shadowStaticOk_) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, shadowFbo_->texture());
+        prog_->setUniformValue("uShadowMap", 1);
+        prog_->setUniformValue("uShadowOn", 1.0f);
+        prog_->setUniformValue("uLightFromView", shadowStaticVP_ * viewInv);
+        prog_->setUniformValue("uShadowTexel", shadowStaticTexel_);
+        prog_->setUniformValue("uShadowInv", 1.0f / static_cast<float>(shadowFbo_->width()));
+    }
+    if (dynOk) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, shadowDynFbo_->texture());
+        prog_->setUniformValue("uShadowMap2", 2);
+        prog_->setUniformValue("uShadowOn2", 1.0f);
+        prog_->setUniformValue("uLightFromView2", dynVP * viewInv);
+        prog_->setUniformValue("uShadowTexel2", dynTexel);
+        prog_->setUniformValue("uShadowInv2", 1.0f / static_cast<float>(shadowDynFbo_->width()));
+    }
     glActiveTexture(GL_TEXTURE0);
-    prog_->setUniformValue("uShadowMap", 1);
-    prog_->setUniformValue("uShadowOn", 1.0f);
-    prog_->setUniformValue("uLightFromView", lightVP * view.inverted());
-    prog_->setUniformValue("uShadowTexel", 2.0f * R / static_cast<float>(kShadowMapSize));
-    prog_->setUniformValue("uShadowInv", 1.0f / static_cast<float>(kShadowMapSize));
     return true;
 }
 
@@ -2318,6 +2487,18 @@ void ModelViewer::drawLidar() {
 }
 
 void ModelViewer::paintGL() {
+    SIMUL_PROF("paint total");
+    simul::prof::Report();
+    if (simul::prof::Enabled()) {   // 프레임 간격, 그리는 조각 수
+        static double last = simul::prof::NowMs();
+        const double now = simul::prof::NowMs();
+        simul::prof::Add("frame interval", now - last);
+        last = now;
+        size_t tris = 0;
+        for (size_t i = 0; i < items_.size(); i++) tris += items_[i]->indices.size() / 3;
+        simul::prof::Add("items (count)", static_cast<double>(items_.size()));
+        simul::prof::Add("triangles (k)", static_cast<double>(tris) / 1000.0);
+    }
     QElapsedTimer paintTimer;
     paintTimer.start();
     paintScene();
@@ -2361,6 +2542,10 @@ ModelViewer::SunLighting ModelViewer::sunLighting() const {
 }
 
 void ModelViewer::paintScene() {
+    struct GpuFinish {   // 잴 때만: GPU 가 다 그릴 때까지 기다려서 그 시간을 따로 본다
+        QOpenGLFunctions* f;
+        ~GpuFinish() { if (simul::prof::Enabled()) { SIMUL_PROF("paint glFinish"); f->glFinish(); } }
+    } gpuFinish{context()->functions()};
     const SunLighting sun = sunLighting();
     if (sun.on) glClearColor(sun.sky[0], sun.sky[1], sun.sky[2], 1.0f);
     else glClearColor(0.16f, 0.17f, 0.20f, 1.0f);
@@ -2412,9 +2597,14 @@ void ModelViewer::paintScene() {
     }
 
     prog_->setUniformValue("uShadowOn", 0.0f);
+    prog_->setUniformValue("uShadowOn2", 0.0f);
     prog_->setUniformValue("uCatcher", 0.0f);
     prog_->setUniformValue("uShadowMap", 1);
-    shadowActive_ = renderShadowMap(view, sun);
+    prog_->setUniformValue("uShadowMap2", 2);
+    {
+        SIMUL_PROF("paint shadow");
+        shadowActive_ = renderShadowMap(view, sun);
+    }
 
     // 격자와 축 (조명 없음)
     {
@@ -2479,6 +2669,7 @@ void ModelViewer::paintScene() {
 
     // 모델 (불투명 먼저, 반투명은 나중에)
     prog_->setUniformValue("uLit", 1.0f);
+    SIMUL_PROF("paint items");
     for (int pass = 0; pass < 2; pass++) {
         for (size_t i = 0; i < items_.size(); i++) {
             Item& it = *items_[i];
