@@ -1,6 +1,7 @@
 // CSimul 접속자 테스트: 걷기, 장애물/접속자/물가에 막힘, 입장과 퇴장, 채팅 글 걸러내기, 한 줄 명령
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "CSimul/Players.h"
 #include "TestUtil.h"
@@ -433,7 +434,7 @@ void testGame2() {
     w.SetInput(2, 0, 0, 0, 3.14159265358979);   // b 는 a 를 보지 않는다
     check(w.Act(2, PlayerWorld::kActDodge), "회피");
     w.Step(0.05);
-    w.Act(1, PlayerWorld::kActHeavy);   // 암살자 회전 베기(사방)
+    w.Act(1, PlayerWorld::kActHeavy);   // 암살자 뛰어들며 찌르기
     for (int i = 0; i < 12; i++) w.Step(0.05);
     check(b->hp == hp, "회피 무적 중에는 강공격을 맞지 않는다 (판정 0.5 초는 회피 무적 0.4 초 뒤라 b 는 이미 3 m 물러났다)");
     // 달리면서 평타 = 대시 공격 (앞으로 간다)
@@ -441,10 +442,12 @@ void testGame2() {
     w.SetInput(1, 1, 0, 1, 0);
     const double y0 = a->y;
     check(w.Act(1, PlayerWorld::kActAttack) && a->act == PlayerWorld::kActDash, "달리며 평타는 대시 공격");
-    for (int i = 0; i < 20; i++) w.Step(0.05);
+    for (int i = 0; i < 16; i++) w.Step(0.05);   // 대시 공격 0.8 초
     w.SetInput(1, 0, 0, 0, 0);
     w.Step(0.05);
-    check(y0 - a->y > 1.7 && y0 - a->y < 2.0, "대시 공격으로 약 1.85 m 나아간다");
+    check(y0 - a->y > 1.7 && y0 - a->y < 2.0, "대시 공격으로 약 1.8 m 나아간다");
+    check(strcmp(PlayerWorld::ActClip(1, PlayerWorld::kActAttack, 0, true), "Attack_2H") == 0 && strcmp(PlayerWorld::ActClip(1, PlayerWorld::kActHeavy, 0, false), "HeavyAttack") == 0 &&
+          strcmp(PlayerWorld::ActClip(0, PlayerWorld::kActAttack, 1, true), "Attack2") == 0, "양손잡기는 창병만 _2H 동작");
     // 궁수는 멀리 맞힌다
     w.SetClass(1, 2);
     b->x = a->x; b->y = a->y - 12; b->act = PlayerWorld::kActNone;

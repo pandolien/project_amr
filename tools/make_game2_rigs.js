@@ -812,17 +812,30 @@ function strikeClip(S, spec, hasBow) {
     const H = track(spec.hand, t);
     const pole = spec.pole ? track(spec.pole, t) : [0.3, -0.3, -1];
     solveArm(P, 'R', H, pole, hasBow);
+    if (spec.lhand) solveArm(P, 'L', track(spec.lhand, t), spec.lpole ? track(spec.lpole, t) : [-0.6, -0.2, -1], hasBow);   // 왼손(방패·석궁 받침)도 궤적으로
     // 날 방향: 가슴 축에서 손 쪽으로 (팔과 같은 방향으로 뻗음) + 들림, 날이 나가는 쪽 = 손이 움직이는 방향
     const Wn = worldPoses(localPoses(P, hasBow), J);
     let blade;
     if (spec.blade) blade = nrm(track(spec.blade, t));
+    else if (spec.bladeYaw) { const a = track(spec.bladeYaw, t) * D2R; blade = nrm([-Math.sin(a), Math.cos(a), track(spec.tilt || [[0, 0]], t)]); }   // 날 방향을 각도로 (0 = 앞, + = 왼쪽)
     else { const c = Wn.chest.t, r = nrm([H[0] - c[0], H[1] - c[1], 0]), tl = track(spec.tilt || [[0, 0.2]], t); blade = nrm([r[0], r[1], tl]); }
     const H2 = track(spec.hand, Math.min(spec.len, t + dt));
-    let edge = prevH ? sub(H2, prevH) : prevEdge;
+    let edge = spec.edge ? track(spec.edge, t) : prevH ? sub(H2, prevH) : prevEdge;   // 창·석궁처럼 날 쪽이 없으면 edge 로 손 돌림을 정한다
     if (Math.hypot(edge[0], edge[1], edge[2]) < 1e-3) edge = prevEdge; else edge = nrm(edge);
     if (Math.abs(dot(edge, blade)) > 0.95) edge = prevEdge;
     prevEdge = edge; prevH = H;
     prevQ = setHand(P, 'R', blade, edge, hasBow, prevQ);
+    if (spec.twoHand) {   // 양손잡기: 왼손을 창대 위(오른손에서 twoHand m 앞)에 쥐게 한다. 손 방향은 오른손과 같게
+      const W = worldPoses(localPoses(P, hasBow), J), qR = W.RHand.q, dir = qRot(qR, [0, 1, 0]);
+      const grip = add(W.RHand.t, qRot(qR, [0, 0, -0.06]));
+      //   왼손이 닿는 곳: 창대에서 왼 어깨에 가장 가까운 점 쪽으로 미끄러진다 (오른손에서 0.3~twoHand+0.3 m 사이)
+      const near = dot(sub(W.LArm.t, grip), dir), sl = Math.max(0.3, Math.min(spec.twoHand + 0.3, 0.5 * (near + spec.twoHand)));
+      const pt = add(grip, scl(dir, sl));
+      const qL = qTwo([0, 1, 0], [1, 0, 0], dir, qRot(qR, [1, 0, 0]));
+      solveArm(P, 'L', sub(pt, qRot(qL, [0, 0, -0.06])), spec.lpole ? track(spec.lpole, t) : [-0.6, -0.4, -1], hasBow);
+      const W2 = worldPoses(localPoses(P, hasBow), J);
+      P.LHand = qToEuler(qMul(qInv(W2.LFore.q), qL));
+    }
     keys.push([t, P]);
   }
   return { len: spec.len, linear: true, solved: true, keys };
@@ -879,18 +892,78 @@ function assassinClips(S) {
 }
 function spearmanClips(S) {
   const c = locomotion(S, [0.9, 0.6]);
-  // 공격: 창 찌르기 (몸을 틀며 팔을 앞으로 뻗음)
-  const pull = plus(S, { spine: [0, 0, 10], RArm: [-20, 0, 0], RFore: [90, 0, 0], RHand: [-70, 0, 0], LArm: [-5, 0, 0] });
-  const thrust = plus(S, { spine: [-10, 0, -10], RArm: [70, 10, 0], RFore: [10, 0, 0], RHand: [-80, 0, 0], LArm: [5, 0, 0], LUpLeg: [10, 0, 0], RUpLeg: [-8, 0, 0], rootT: [0, 0, -0.04] });
-  c.Attack = { len: 0.8, keys: [[0, {}], [0.18, pull], [0.32, thrust], [0.5, thrust], [0.8, {}]] };
-  // 대시 공격: 크게 내딛으며 찌르기
+  // 창(오른손, 손 +y 쪽으로 2 m)과 방패(왼 아래팔). 왼발이 앞, 오른발이 뒤인 자세에서 시작한다
+  const GUARD = [0.22, 0.12, 1.05], SHIELD = [-0.04, 0.4, 1.18], LPOLE = [-1, -0.2, -0.5], UP = [0, 0, 1];
+  const F0 = { L: [-0.17, 0.17, 0, 10], R: [0.17, -0.25, 0, -25] };
+  const at = (f, dy, lift) => [f[0], f[1] + dy, 0, f[3], lift || 0];
+  // 공격: 허리에서 찌르기 (0.8 초, 게임이 0.3 m 밀어 줌). 오른 어깨를 뒤로 당겼다가 골반·가슴을 틀며 창을 곧게 내지르고, 앞발이 반 걸음 들어간다
+  c.Attack = strikeClip(S, { len: 0.8, dist: 0.3, move: [0.1, 0.42],
+    feet: { L: [[0, at(F0.L, 0)], [0.1, at(F0.L, 0)], [0.28, at(F0.L, 0.3, 0.05)], [0.8, at(F0.L, 0.3)]], R: [[0, at(F0.R, 0)], [0.3, at(F0.R, 0)], [0.48, at(F0.R, 0.3, 0.04)], [0.8, at(F0.R, 0.3)]] },
+    drop: [[0, 0], [0.16, -0.03], [0.32, -0.08], [0.5, -0.07], [0.8, 0]], lean: [[0, 0], [0.16, 2], [0.32, -12], [0.5, -10], [0.8, 0]],
+    shift: [[0, [0, 0, 0]], [0.16, [0, -0.05, 0]], [0.32, [0, 0.06, 0]], [0.8, [0, 0, 0]]],
+    yaw: [[0, 0], [0.16, -16], [0.3, 22], [0.5, 20], [0.8, 0]], twist: [[0, 0], [0.18, -10], [0.32, 12], [0.5, 10], [0.8, 0]],
+    hand: [[0, GUARD], [0.16, [0.25, -0.14, 1.06]], [0.31, [0.1, 0.72, 1.16]], [0.48, [0.1, 0.72, 1.15]], [0.8, GUARD]],
+    blade: [[0, [0, 1, 0.12]], [0.16, [0.02, 1, 0.1]], [0.31, [0, 1, 0.02]], [0.48, [0, 1, 0.02]], [0.8, [0, 1, 0.12]]], edge: [[0, UP]],
+    pole: [[0, [0.5, -0.3, -1]], [0.16, [0.4, -0.8, -0.4]], [0.31, [0.6, -0.1, -1]], [0.8, [0.5, -0.3, -1]]],
+    lhand: [[0, SHIELD], [0.16, [-0.06, 0.44, 1.2]], [0.31, [-0.2, 0.28, 1.14]], [0.5, [-0.2, 0.28, 1.14]], [0.8, SHIELD]], lpole: [[0, LPOLE]] });
+  // 대시 공격 (0.9 초, 게임이 2.5 m 밀어 줌): 달려오던 힘으로 뛰어들어 앞발을 멀리 딛고 창을 길게 내지른다
+  const DD = (t) => 2.5 * smooth(Math.min(1, t / 0.5));   // 게임이 민 거리 (아래 move 와 같게)
+  const dashSpec = { len: 0.9, dist: 2.5, move: [0, 0.5],
+    feet: { R: [[0, at(F0.R, 0)], [0.04, at(F0.R, 0)], [0.2, at(F0.R, DD(0.2) + 0.45, 0.08)], [0.28, at(F0.R, DD(0.2) + 0.45)], [0.4, at(F0.R, DD(0.4) - 0.05, 0.16)], [0.52, at(F0.R, 2.5 - 0.3, 0.08)], [0.72, at(F0.R, 2.2)], [0.9, at(F0.R, 2.5, 0.04)]],
+      L: [[0, at(F0.L, 0)], [0.14, at(F0.L, DD(0.14) - 0.35)], [0.26, at(F0.L, DD(0.26) - 0.05, 0.16)], [0.42, at(F0.L, DD(0.42) + 0.45, 0.1)], [0.68, at(F0.L, DD(0.42) + 0.45)], [0.88, at(F0.L, 2.5, 0.04)], [0.9, at(F0.L, 2.5)]] },
+    drop: [[0, -0.03], [0.15, -0.05], [0.42, -0.14], [0.62, -0.12], [0.9, 0]],
+    lean: [[0, -8], [0.15, -10], [0.42, -20], [0.62, -16], [0.9, 0]],
+    shift: [[0, [0, 0, 0]], [0.42, [0, 0.1, 0]], [0.9, [0, 0, 0]]],
+    yaw: [[0, 0], [0.18, -18], [0.42, 24], [0.62, 20], [0.9, 0]], twist: [[0, 0], [0.2, -10], [0.44, 14], [0.62, 10], [0.9, 0]],
+    hand: [[0, GUARD], [0.2, [0.25, -0.14, 1.06]], [0.42, [0.1, 0.8, 1.08]], [0.6, [0.1, 0.78, 1.08]], [0.9, GUARD]],
+    blade: [[0, [0, 1, 0.12]], [0.2, [0.02, 1, 0.08]], [0.42, [0, 1, -0.04]], [0.6, [0, 1, -0.03]], [0.9, [0, 1, 0.12]]], edge: [[0, UP]],
+    pole: [[0, [0.5, -0.3, -1]], [0.2, [0.4, -0.8, -0.4]], [0.42, [0.6, -0.1, -1]], [0.9, [0.5, -0.3, -1]]],
+    lhand: [[0, SHIELD], [0.42, [-0.22, 0.24, 1.1]], [0.62, [-0.22, 0.24, 1.1]], [0.9, SHIELD]], lpole: [[0, LPOLE]] };
+  c.DashAttack = strikeClip(S, dashSpec);
+  // 강공격 = 쓸어 치기 (1.3 초, 게임이 0.5 m 밀어 줌): 창을 오른쪽 뒤로 크게 당겨 힘을 모았다가, 오른발을 내디디며 골반부터 돌려 앞을 가로로 쓸어낸다
+  const heavyFeet = { L: [[0, at(F0.L, 0)], [0.95, at(F0.L, 0)], [1.15, at(F0.L, 0.5, 0.05)], [1.3, at(F0.L, 0.5)]],
+      R: [[0, at(F0.R, 0)], [0.52, at(F0.R, 0)], [0.74, [0.14, 0.62, 0, 10, 0.08]], [1.05, [0.14, 0.62, 0, 10]], [1.25, at(F0.R, 0.5, 0.05)], [1.3, at(F0.R, 0.5)]] };
+  c.HeavyAttack = strikeClip(S, { len: 1.3, dist: 0.5, move: [0.5, 0.82],
+    feet: heavyFeet,
+    drop: [[0, 0], [0.4, -0.1], [0.55, -0.1], [0.75, -0.16], [1.0, -0.14], [1.3, 0]], lean: [[0, 0], [0.4, -4], [0.75, -14], [1.0, -12], [1.3, 0]],
+    shift: [[0, [0, 0, 0]], [0.4, [0.04, -0.08, 0]], [0.75, [0, 0.08, 0]], [1.3, [0, 0, 0]]],
+    yaw: [[0, 0], [0.4, -38], [0.55, -40], [0.74, 30], [1.0, 34], [1.3, 0]], twist: [[0, 0], [0.42, -24], [0.57, -26], [0.76, 22], [1.0, 26], [1.3, 0]],
+    hand: [[0, GUARD], [0.4, [0.42, -0.16, 1.18]], [0.55, [0.43, -0.18, 1.18]], [0.66, [0.3, 0.42, 1.14]], [0.76, [-0.18, 0.5, 1.1]], [0.86, [-0.42, 0.2, 1.08]], [1.0, [-0.42, 0.16, 1.08]], [1.3, GUARD]],
+    bladeYaw: [[0, 0], [0.4, -95], [0.55, -100], [0.68, -10], [0.78, 45], [1.0, 60], [1.3, 0]], tilt: [[0, 0.1], [0.4, 0.05], [0.76, -0.02], [1.0, 0], [1.3, 0.1]], edge: [[0, UP]],
+    pole: [[0, [0.5, -0.3, -1]], [0.4, [0.2, -0.6, -0.8]], [0.76, [0.1, -0.2, -1]], [1.0, [-0.2, -0.4, -1]], [1.3, [0.5, -0.3, -1]]],
+    lhand: [[0, SHIELD], [0.4, [-0.12, 0.42, 1.18]], [0.76, [-0.32, -0.05, 1.08]], [1.0, [-0.3, -0.06, 1.08]], [1.3, SHIELD]], lpole: [[0, LPOLE]] });
+  // ---- 양손잡기 (G 키): 오른손은 창대 뒤쪽을 허리에, 왼손은 0.45 m 앞을 쥔다. 방패는 왼 아래팔에 그대로
+  //   서기·걷기·뛰기는 팔 층(Hold2_Spear2H)으로 두 팔만 이 자세로 덮고, 공격은 따로 만든 _2H 동작을 쓴다
+  const G2 = [0.12, 0.0, 1.02], D2 = [-0.32, 1, 0.16], TH = 0.45, LP2 = [-0.5, -0.5, -1];
+  const g2 = strikeClip(S, { len: 0.1, feet: { L: [[0, F0.L]], R: [[0, F0.R]] }, drop: [[0, 0]], lean: [[0, 0]], shift: [[0, [0, 0, 0]]], yaw: [[0, 0]], twist: [[0, 0]],
+    hand: [[0, G2]], blade: [[0, D2]], edge: [[0, UP]], pole: [[0, [0.5, -0.3, -1]]], twoHand: TH, lpole: [[0, LP2]] }).keys[0][1];
+  const arms2 = {}; for (const j of ['LArm', 'LFore', 'LHand', 'RArm', 'RFore', 'RHand']) arms2[j] = g2[j];
+  c.Hold2_Spear2H = { len: 2.0, loop: true, interp: 'spline', keys: [[0, arms2], [1.0, { ...arms2, RArm: [arms2.RArm[0] + 1.5, arms2.RArm[1], arms2.RArm[2]] }], [2.0, arms2]] };
+  //   양손 찌르기 (0.8 초): 두 손으로 창을 뒤로 당겼다가 몸통 전체로 길게 밀어 넣는다
+  c.Attack_2H = strikeClip(S, { len: 0.8, dist: 0.3, move: [0.1, 0.42],
+    feet: { L: [[0, at(F0.L, 0)], [0.1, at(F0.L, 0)], [0.28, at(F0.L, 0.3, 0.05)], [0.8, at(F0.L, 0.3)]], R: [[0, at(F0.R, 0)], [0.3, at(F0.R, 0)], [0.48, at(F0.R, 0.3, 0.04)], [0.8, at(F0.R, 0.3)]] },
+    drop: [[0, 0], [0.16, -0.04], [0.32, -0.1], [0.5, -0.09], [0.8, 0]], lean: [[0, 0], [0.16, 3], [0.32, -14], [0.5, -12], [0.8, 0]],
+    shift: [[0, [0, 0, 0]], [0.16, [0, -0.06, 0]], [0.32, [0, 0.08, 0]], [0.8, [0, 0, 0]]],
+    yaw: [[0, 0], [0.16, -14], [0.3, 4], [0.5, 2], [0.8, 0]], twist: [[0, 0], [0.18, -8], [0.32, 2], [0.5, 0], [0.8, 0]],
+    hand: [[0, G2], [0.16, [0.16, -0.24, 1.04]], [0.31, [0.04, 0.4, 1.1]], [0.48, [0.04, 0.4, 1.09]], [0.8, G2]],
+    blade: [[0, D2], [0.16, [-0.3, 1, 0.12]], [0.31, [-0.3, 1, 0.02]], [0.48, [-0.3, 1, 0.02]], [0.8, D2]], edge: [[0, UP]],
+    pole: [[0, [0.5, -0.3, -1]], [0.16, [0.4, -0.8, -0.4]], [0.31, [0.6, -0.2, -1]], [0.8, [0.5, -0.3, -1]]], twoHand: TH, lpole: [[0, LP2]] });
+  //   양손 대시 찌르기 (0.9 초): 한손 대시와 같은 발놀림으로 두 손 찌르기
+  c.DashAttack_2H = strikeClip(S, { ...dashSpec,
+    hand: [[0, G2], [0.2, [0.16, -0.22, 1.04]], [0.42, [0.04, 0.46, 1.06]], [0.6, [0.04, 0.44, 1.06]], [0.9, G2]],
+    blade: [[0, D2], [0.2, [-0.3, 1, 0.1]], [0.42, [-0.3, 1, -0.02]], [0.6, [-0.3, 1, -0.02]], [0.9, D2]], yaw: [[0, 0], [0.18, -14], [0.42, 4], [0.62, 2], [0.9, 0]], twoHand: TH, lhand: undefined, lpole: [[0, LP2]] });
+  //   양손 강공격 (1.3 초): 창을 머리 위로 들어 올렸다가 오른발을 내디디며 아래로 내리찍듯 앞을 꿰뚫는다
+  c.HeavyAttack_2H = strikeClip(S, { len: 1.3, dist: 0.5, move: [0.5, 0.82],
+    feet: heavyFeet,
+    drop: [[0, 0], [0.4, -0.02], [0.55, -0.02], [0.75, -0.18], [1.0, -0.16], [1.3, 0]], lean: [[0, 0], [0.4, 6], [0.55, 6], [0.75, -20], [1.0, -18], [1.3, 0]],
+    shift: [[0, [0, 0, 0]], [0.4, [0, -0.08, 0]], [0.75, [0, 0.1, 0]], [1.3, [0, 0, 0]]],
+    yaw: [[0, 0], [0.4, -18], [0.55, -20], [0.74, 12], [1.0, 10], [1.3, 0]], twist: [[0, 0], [0.42, -8], [0.57, -10], [0.76, 6], [1.0, 6], [1.3, 0]],
+    hand: [[0, G2], [0.4, [0.16, -0.12, 1.5]], [0.55, [0.16, -0.14, 1.52]], [0.74, [0.04, 0.34, 1.12]], [1.0, [0.04, 0.32, 1.1]], [1.3, G2]],
+    blade: [[0, D2], [0.4, [-0.2, 1, 0.05]], [0.55, [-0.2, 1, 0.08]], [0.74, [-0.16, 1, -0.22]], [1.0, [-0.16, 1, -0.2]], [1.3, D2]], edge: [[0, UP]],
+    pole: [[0, [0.5, -0.3, -1]], [0.4, [0.8, -0.2, -0.3]], [0.74, [0.6, -0.2, -1]], [1.3, [0.5, -0.3, -1]]], twoHand: TH, lpole: [[0, [-0.8, -0.2, -0.5]]] });
+  // 구르기 공격 끝 자세
   const lunge = plus(S, { rootT: [0, 0, -0.2], spine: [-22, 0, -14], LUpLeg: [55, 0, 0], LLeg: [-60, 0, 0], RUpLeg: [-38, 0, 0], RLeg: [-8, 0, 0], RFoot: [40, 0, 0],
     RArm: [72, 12, 0], RFore: [6, 0, 0], RHand: [-78, 0, 0], LArm: [10, 0, 0] });
-  c.DashAttack = { len: 0.9, keys: [[0, {}], [0.2, plus(S, { rootT: [0, 0, -0.08], spine: [-14, 0, 14], RArm: [-20, 0, 0], RFore: [90, 0, 0], RHand: [-70, 0, 0] })], [0.38, lunge], [0.62, lunge], [0.9, {}]] };
-  // 강공격 = 밀쳐내기: 창을 크게 돌려 앞을 쓸어냄
-  const windup = plus(S, { rootT: [0, 0, -0.08], spine: [-6, 0, -65], RArm: [40, -45, 0], RFore: [-30, 0, 0], RHand: [-10, 0, 0], LArm: [30, 20, 0] });
-  const sweep = plus(S, { rootT: [0, 0, -0.1], spine: [-12, 0, 55], RArm: [60, 25, 0], RFore: [-40, 0, 0], RHand: [-20, 0, 0], LArm: [40, -20, 0], LUpLeg: [30, 0, 0], LLeg: [-30, 0, 0] });
-  c.HeavyAttack = { len: 1.3, keys: [[0, {}], [0.4, windup], [0.55, windup], [0.75, sweep], [1.0, sweep], [1.3, {}]] };
   c.Dodge = dodge(S); c.Roll = roll(S);
   c.RollAttack = rollAttack(S, [[0, lunge], [0.25, lunge], [0.45, {}]], 0.45);
   return c;
@@ -917,7 +990,7 @@ function archerClips(S) {
   c.RollAttack = rollAttack(S, [[0, slide], [0.12, { ...slide, RFore: [88, 0, 0] }], [0.25, slide], [0.45, {}]], 0.45);
   return c;
 }
-const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack'];
+const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack', 'Attack_2H', 'DashAttack_2H', 'HeavyAttack_2H', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack', 'Hold2_Spear2H'];
 const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n])).filter((n) => clips[n]);
 
 // ---------------------------------------------------------------- 발 고정 (기구학): 공격·서기·회피 동작을 깔끔하게

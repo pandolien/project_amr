@@ -1493,7 +1493,7 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · 우클릭/R 강공격 · Space 구르기 · Q 회피 · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루)<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격, 구르며 = 구르기 공격) · 우클릭/R 강공격 · Space 구르기 · Q 회피 · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병)<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
@@ -1564,7 +1564,7 @@ public:
             }
             return true;
         }
-        const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_H || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
+        const bool press = key == Qt::Key_F || key == Qt::Key_R || key == Qt::Key_Space || key == Qt::Key_Q || key == Qt::Key_H || key == Qt::Key_G || key == Qt::Key_1 || key == Qt::Key_2 || key == Qt::Key_3;
         if (!hold && !press) return false;
         if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }   // 단축키보다 먼저 받는다
         if (k->isAutoRepeat()) return true;
@@ -1581,6 +1581,10 @@ public:
             case Qt::Key_1: cmd("class %d %d", kMe, 0); break;
             case Qt::Key_2: cmd("class %d %d", kMe, 1); break;
             case Qt::Key_3: cmd("class %d %d", kMe, 2); break;
+            case Qt::Key_G:   // 양손잡기 켜기/끄기 (창병)
+                twoHand_ = !twoHand_;
+                cmd("grip %d %d", kMe, twoHand_ ? 1 : 0);
+                break;
             case Qt::Key_H: {   // 팔 층 시험: 빈손 → 상자(두 팔) → 횃불(오른팔) → 자루(오른 어깨) → 빈손. 다리는 걷기·뛰기 그대로
                 static const char* kHolds[4] = {"", "Hold2_Box", "HoldR_Torch", "HoldR_Sack"};
                 holdIdx_ = (holdIdx_ + 1) % 4;
@@ -2545,6 +2549,7 @@ private:
     bool lockCam_ = false;            // game2: 록온 카메라를 쓰는 중
     double lockBaseDist_ = 7.0;       // game2: 록온 전 카메라 거리 (풀면 돌아감)
     int holdIdx_ = 0;                 // game2: H 로 고르는 드는 자세 (0 빈손)
+    bool twoHand_ = false;            // game2: G 로 켜는 양손잡기 (창병)
     int lockId_ = 0;                  // game2: 록온한 상대 (0 이면 없음)          // game2: 마우스를 잡아 두고 움직인 만큼 시점을 돌린다   // game2: 물체 클릭해서 고르기 켜고 끄기 (F2)
     QMenu* viewMenu_ = nullptr;
     int playTick_ = 0;

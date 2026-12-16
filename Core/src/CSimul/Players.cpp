@@ -781,11 +781,11 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
         },
         {   // 창병: 찌르기, 쓸어 치기, 내지르기
             kNone,
-            {0.80, 0.35, 0.30, 2.9, 0.85, 9, 0, 0},
-            {1.30, 0.75, 0.00, 3.0, 0.00, 16, 0, 0},
+            {0.80, 0.30, 0.30, 2.9, 0.85, 9, 0, 0, 0.10, 0.42},     // 찌르기: 반 걸음 들어가며
+            {1.30, 0.72, 0.50, 3.0, 0.00, 16, 0, 0, 0.50, 0.82},    // 쓸어 치기: 오른발을 내디디며
             {0.55, -1.0, 3.00, 0.0, 0.00, 0, 0.00, 0.40},
             {0.75, -1.0, 4.50, 0.0, 0.00, 0, 0.05, 0.60},
-            {0.90, 0.50, 2.50, 3.0, 0.80, 12, 0, 0},
+            {0.90, 0.42, 2.50, 3.0, 0.80, 12, 0, 0, 0.00, 0.50},    // 대시 찌르기: 0.5 초 동안 뛰어든다
             {1.00, 0.70, 3.50, 3.0, 0.80, 10, 0.00, 0.45},
         },
         {   // 궁수: 연발 석궁(가까운 거리), 특대궁(먼 거리, 오래 당긴다)
@@ -802,13 +802,14 @@ const PlayerWorld::ActSpec& PlayerWorld::SpecOf(int cls, int act) {
     return kTable[cls][act];
 }
 
-const char* PlayerWorld::ActClip(int cls, int act, int combo) {
+const char* PlayerWorld::ActClip(int cls, int act, int combo, bool twoHand) {
+    const bool two = twoHand && cls == 1;   // 양손잡기는 창병만: 찌르기·강공격·대시 공격을 두 손 동작으로
     switch (act) {
-        case kActAttack: return cls == 0 ? (combo % 2 ? "Attack2" : "Attack1") : "Attack";
-        case kActHeavy: return "HeavyAttack";
+        case kActAttack: return cls == 0 ? (combo % 2 ? "Attack2" : "Attack1") : (two ? "Attack_2H" : "Attack");
+        case kActHeavy: return two ? "HeavyAttack_2H" : "HeavyAttack";
         case kActDodge: return "Dodge";
         case kActRoll: return "Roll";
-        case kActDash: return "DashAttack";
+        case kActDash: return two ? "DashAttack_2H" : "DashAttack";
         case kActRollAttack: return "RollAttack";
         default: return "";
     }
@@ -1034,6 +1035,13 @@ bool Players::LoadPuppet(const String& text) {
     return true;
 }
 
+bool Players::SetTwoHand(int id, bool on) {
+    Player* p = world_.Find(id);
+    if (!p) return false;
+    p->twoHand = on;
+    return true;
+}
+
 bool Players::SetHold(int id, const String& clip) {
     Player* p = world_.Find(id);
     if (!p) return false;
@@ -1208,7 +1216,7 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
     const bool game2 = p->cls >= 0 && p->cls < PlayerWorld::kClasses && classPuppet_[p->cls].parts > 0;
     const Puppet& pu = game2 ? classPuppet_[p->cls] : puppet_;
     const bool acting = game2 && p->act != PlayerWorld::kActNone && !p->dead;
-    const char* want = acting ? PlayerWorld::ActClip(p->cls, p->act, p->combo) : ((p->dead || speed < 0.4) ? "Idle" : (speed < 3.5 ? "Walk" : "Run"));
+    const char* want = acting ? PlayerWorld::ActClip(p->cls, p->act, p->combo, p->twoHand) : ((p->dead || speed < 0.4) ? "Idle" : (speed < 3.5 ? "Walk" : "Run"));
     if (acting) speed = 0;
     const PuppetClip* clip = &pu.clips[0];
     for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == want) clip = &pu.clips[i];
@@ -1279,12 +1287,14 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
         for (size_t c = 0; c < pose.size(); c++) p->poseOut[c] = pose[c];
         // 팔 층: 무언가를 들고 있으면 팔 마디만 드는 자세로 덮어쓴다 (다리·골반·몸통은 걷기·뛰기 그대로, 팔은 가슴을 따라간다).
         //   공격·회피 중이나 쓰러지면 팔 층을 내려 동작이 팔을 쓰게 한다. 들고 내릴 때는 0.2 초쯤 섞는다
+        //   양손잡기(창병)는 빈손일 때 두 팔을 창을 두 손으로 쥔 자세(Hold2_Spear2H)로 덮는다
+        const String holdName = (p->hold.empty() && p->twoHand && p->cls == 1) ? String("Hold2_Spear2H") : p->hold;
         const PuppetClip* hc = NULL;
-        if (!p->hold.empty()) for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == p->hold) hc = &pu.clips[i];
+        if (!holdName.empty()) for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == holdName) hc = &pu.clips[i];
         const double holdWant = (hc && !acting && !p->dead) ? 1.0 : 0.0;
         p->holdW += (holdWant - p->holdW) * (1.0 - exp(-dt / 0.07));
         if (hc && p->holdW > 1e-3 && pu.parts >= 12) {
-            const bool two = p->hold.compare(0, 6, "Hold2_") == 0, left = two || p->hold.compare(0, 6, "HoldL_") == 0, right = two || p->hold.compare(0, 6, "HoldR_") == 0;
+            const bool two = holdName.compare(0, 6, "Hold2_") == 0, left = two || holdName.compare(0, 6, "HoldL_") == 0, right = two || holdName.compare(0, 6, "HoldR_") == 0;
             Array<bool> mask(static_cast<size_t>(pu.parts), false);
             for (int k = 4; k <= 7; k++) mask[static_cast<size_t>(k)] = left;    // 왼 빗장뼈·위팔·아래팔·손
             for (int k = 8; k <= 11; k++) mask[static_cast<size_t>(k)] = right;  // 오른 빗장뼈·위팔·아래팔·손
@@ -1420,6 +1430,9 @@ bool Players::Command(const String& line) {
             removeBody(p);
             return addBody(p);
         }
+    } else if (strcmp(cmd, "grip") == 0) {   // game2: 양손잡기 켜기/끄기 (창병)
+        int on = 0;
+        if (sscanf(line.c_str(), "%*s %d %d", &id, &on) == 2) return SetTwoHand(id, on != 0);
     } else if (strcmp(cmd, "act") == 0) {
         int k = 0;
         if (sscanf(line.c_str(), "%*s %d %d", &id, &k) == 2) return world_.Act(id, k);
