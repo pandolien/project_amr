@@ -798,7 +798,7 @@ bool PlayerWorld::SetInput(int id, int fwd, int side, int run, double yaw) {
     if (p->dead) { p->fwd = p->side = p->run = 0; return true; }   // 쓰러져 있는 동안은 움직일 수 없다
     p->fwd = fwd > 0 ? 1 : (fwd < 0 ? -1 : 0);
     p->side = side > 0 ? 1 : (side < 0 ? -1 : 0);
-    p->run = run >= 2 ? 2 : (run ? 1 : 0);   // game2: 0 걷기, 1 달리기(기본), 2 질주
+    p->run = run ? 1 : 0;
     if (yaw == yaw && fabs(yaw) < 1e6) p->inYaw = yaw;   // NaN 과 거대한 값은 버린다
     return true;
 }
@@ -940,7 +940,7 @@ bool PlayerWorld::Act(int id, int act) {
         if (p->act == kActRoll && p->actT >= p->actLen * 0.6) p->act = kActNone;                  // 대시 끝무렵에 치면 대시를 끊고 바로 평타
         else if (p->act == kActAttack && p->actT >= p->actLen * 0.55) chain = true;               // 평타 이어 치기 (암살자 1타 -> 2타)
         else if (p->act != kActNone) return false;
-        else if (p->run >= 2 && p->fwd > 0 && !airborne) k = kActDash;                            // 질주하면서 치면 대시 공격 (기본 이동이 달리기라 질주일 때만)
+        else if (p->run && p->fwd > 0 && !airborne) k = kActDash;                                 // 달리면서 치면 대시 공격
     } else if (k == kActRoll && p->act != kActNone && recoverable(*p)) {
         p->act = kActNone;                                                                        // 공격이 끝나 가면 대시로 끊고 빠진다
     } else if (p->act != kActNone) {
@@ -1196,11 +1196,8 @@ void PlayerWorld::Step(double dt) {
                 const double fx = sin(p.yaw), fy = -cos(p.yaw), rx = -cos(p.yaw), ry = -sin(p.yaw);
                 wx = fx * p.fwd + rx * p.side; wy = fy * p.fwd + ry * p.side;
                 const double n = sqrt(wx * wx + wy * wy);
-                // 걷기는 사람 걸음 빠르기 (걷기 동작의 보폭과 맞춤), 달리기는 직업별, 질주는 달리기의 kSprint 배
-                double sp = p.run ? RunSpeedOf(p.cls) * (p.run >= 2 ? kSprint() : 1.0) : kWalkSpeed();
-                const double dirK = p.fwd <= 0 ? (p.run ? 0.6 : 0.7) : 1.0;   // 뒤·옆은 느리게
-                sp *= dirK;
-                p.gaitBase = (p.run ? kClipRun() : kClipWalk()) * dirK;
+                double sp = p.run ? run_ : 1.4;   // 걷기는 사람 걸음 빠르기 (걷기 동작의 보폭과 맞춤)
+                if (p.fwd <= 0) sp *= p.run ? 0.6 : 0.7;   // 뒤·옆은 느리게
                 if (p.slowT > 0) sp *= 1.0 - p.slowK;   // 투척 단검·투창에 맞아 느려짐
                 if (p.blockT > 0) sp *= 0.5;            // 방패를 든 동안 절반
                 wx = wx / n * sp; wy = wy / n * sp;
@@ -1470,14 +1467,7 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
         p->animT = bestT;
     }
     p->wasActing = game2 && (acting || air || landing);
-    // game2 걸음: 실제 속도 / 동작이 만들어진 속도 만큼 빨리 튼다 (직업별 달리기·질주·느려짐에서도 발이 땅에 붙어 있게)
-    double rate = 1.0;
-    if (loco && p->gaitBase > 0.1) {
-        rate = speed / p->gaitBase;
-        if (rate < 0.6) rate = 0.6;
-        if (rate > 1.8) rate = 1.8;
-    }
-    p->animT += (!clip2 && vf < -0.2 && speed >= 0.4 ? -dt : dt) * rate;   // (뒤 걸음 동작이 없으면) 뒤로 걸을 때는 거꾸로 재생
+    p->animT += (!clip2 && vf < -0.2 && speed >= 0.4 ? -dt : dt);   // (뒤 걸음 동작이 없으면) 뒤로 걸을 때는 거꾸로 재생
     // game2 인형은 앞이 GLB -Z (엔진 +Y) 로 만들어져 있어 반 바퀴 돌린다
     dhQuat base = dhQuat::FromAxisAngle(static_cast<float>(p->yaw + (game2 ? 3.14159265358979 : 0.0)), dhVector(0, 0, 1));
     // game2: 출발하면 몸이 앞으로 쏠리고 멈추면 뒤로 버틴다 (앞쪽 가속도에 비례, 발을 축으로 몸 전체를 기울인다)

@@ -26,7 +26,7 @@ struct Player {
     String name;            // 화면에 보일 이름
     String model;           // 장면의 모델 이름 (Players 가 채운다)
     double x, y, z, yaw;    // 위치(발)와 몸 방향
-    int fwd, side, run;     // 입력: 앞뒤 -1..1, 좌우 -1..1, 0 걷기 / 1 달리기 / 2 질주(game2)
+    int fwd, side, run;     // 입력: 앞뒤 -1..1, 좌우 -1..1, 달리기 0/1
     double inYaw;           // 입력으로 받은 바라보는 방향
     String say;             // 말풍선에 보일 글 (비었거나 sayLeft 가 0 이하면 없음)
     double sayLeft;         // 말풍선이 앞으로 보일 시간 (s)
@@ -78,8 +78,7 @@ struct Player {
     bool wasActing;         // game2 화면: 지난 그림에서 동작(공격·대시 ...) 중이었나 (끝나면 걸음 위상을 발 자리에 맞춘다)
     double ikL, ikR, ikHip; // game2 발 IK: 왼·오른발 밑 땅이 몸 기준보다 높은 만큼(m, 부드럽게 따라감), 골반을 내린 만큼
     double leanAng, lastVf; // game2 화면: 출발·멈춤으로 몸이 앞뒤로 쏠린 각도(라디안, + 앞)와 지난 틱의 앞쪽 속도
-    double gaitBase;        // game2: 지금 고른 걸음 동작(걷기/달리기, 방향)이 만들어진 속도(m/s). 화면은 실제 속도 / 이 값 만큼 빨리 틀어 발이 미끄러지지 않게 한다
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), airT(0), landT(0), wasActing(false), ikL(0), ikR(0), ikHip(0), leanAng(0), lastVf(0), gaitBase(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), airT(0), landT(0), wasActing(false), ikL(0), ikR(0), ikHip(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -194,12 +193,6 @@ public:
     static const int kMaxHp = 100;        // 체력
     static const double kRespawnTime() { return 3.0; }   // 쓰러진 뒤 다시 나타나기까지 (s)
     static const double kJumpSpeed() { return 5.0; }
-    // game2 이동 속도 (m/s). 걷기는 걷기 동작 보폭과 맞춘 사람 걸음, 달리기는 직업별(기획서 C1/C8/C15), 질주는 달리기의 kSprint 배
-    static const double kWalkSpeed() { return 1.4; }
-    static const double kSprint() { return 1.4; }
-    static double RunSpeedOf(int cls) { return cls == 0 ? 5.5 : cls == 1 ? 4.8 : 5.0; }   // 암살자 / 창병 / 궁수
-    static const double kClipWalk() { return 1.4; }   // 동작 파일이 만들어진 속도 (tools/make_game2_rigs.js W.v, R.v)
-    static const double kClipRun() { return 5.0; }
     static const double kLandTime() { return 0.3; }    // game2 착지 자세 (JumpLand) 길이 (s)   // 뛰어오르는 속도 (m/s) -> 높이 0.9 m
     static const double kGravity() { return 14.0; }    // 중력 가속도 (m/s^2)
     static const int kWeapons = 5;        // 검, 창, 도끼, 유탄 발사기, 테이저건 (뒤의 둘은 적을 쓰러뜨려야 쓸 수 있다)

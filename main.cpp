@@ -1413,7 +1413,7 @@ public:
         viewer_->setFocus();
         viewer_->setMouseTracking(true);
         QTimer::singleShot(300, this, [this]() { setMouseLook(true); });
-        log_->Info(QString::fromUtf8("game2: 이 창에서 직접 합니다. WASD 달리기, Shift 질주, Ctrl 걷기, 마우스로 끌어 시점, F 평타, R 강공격, Space 점프, Q 대시, E/C/V 기술, 1·2·3 직업"));
+        log_->Info(QString::fromUtf8("game2: 이 창에서 직접 합니다. WASD 이동, Shift 달리기, 마우스로 끌어 시점, F 평타, R 강공격, Space 점프, Q 대시, E/C/V 기술, 1·2·3 직업"));
     }
     // 록온: 앞쪽(카메라가 보는 쪽)에 가까운 상대를 잡아 시점과 몸이 그쪽을 따라가게 한다. Tab / 가운데 클릭으로 잡고 풀고,
     // 잡은 동안 Tab 을 다시 누르면 다음 상대로 바꾼다 (Shift+Tab 또는 가운데 클릭은 풀기). 쓰러지거나 40 m 넘게 멀어지면 풀린다
@@ -1529,8 +1529,7 @@ public:
         const double yaw = camYaw - 1.5707963;
         const int fwd = (playKeys_.contains(Qt::Key_W) ? 1 : 0) - (playKeys_.contains(Qt::Key_S) ? 1 : 0);
         const int side = (playKeys_.contains(Qt::Key_D) ? 1 : 0) - (playKeys_.contains(Qt::Key_A) ? 1 : 0);
-        // 기본은 달리기 (900 m 맵이라 걷기가 기본이면 너무 느리다). Shift 질주, Ctrl 걷기
-        const int run = playKeys_.contains(Qt::Key_Control) ? 0 : (playKeys_.contains(Qt::Key_Shift) ? 2 : 1);
+        const int run = playKeys_.contains(Qt::Key_Shift) ? 1 : 0;
         if (lockId_) {
             // 록온: 몸은 상대(카메라 앞)를 보고, 키대로 앞·뒤·옆·대각선으로 걷는다
             game_->World().SetInput(kMe, fwd, side, run, yaw);
@@ -1598,7 +1597,7 @@ public:
             const simul::sim::Player& p = game_->World().At(i);
             if (p.id < kMe) t += QString::fromUtf8("<br>%1 HP %2 · %3 m").arg(simulqt::ToQ(p.name)).arg(static_cast<int>(p.hp + 0.5)).arg(static_cast<int>(sqrt((p.x - me->x) * (p.x - me->x) + (p.y - me->y) * (p.y - me->y))));
         }
-        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 달리기 · Shift 질주 · Ctrl 걷기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (질주하며 = 대시 공격) · 우클릭/R 강공격 · Space 점프 · Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병) · E/C/V 기술 · I 발 IK · [ ] 발 들림<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
+        t += QString::fromUtf8("<br><span style='color:#c8c8c8'>WASD 이동 · Shift 달리기 · 마우스 시점 (Esc 풀기, 화면 클릭 다시 잡기), 휠 거리 · ←→ 돌기<br>좌클릭/F 평타 (달리며 = 대시 공격) · 우클릭/R 강공격 · Space 점프 · Q 대시 (WASD 방향, 없으면 뒤로) · Tab/휠 클릭 록온 (Tab 다시: 다음 상대, Shift+Tab: 풀기) · 1 암살자 2 창병 3 궁수 · H 들기(빈손/상자/횃불/자루) · G 양손잡기(창병) · E/C/V 기술 · I 발 IK · [ ] 발 들림<br>F2 물체 클릭해서 고르기: %1</span>").arg(viewer_->PickEnabled() ? QString::fromUtf8("<b>켬</b>") : QString::fromUtf8("끔"));
         hud_->setText(t);
         hud_->adjustSize();
         hud_->move(14, viewer_->height() - hud_->height() - 44);   // 왼쪽 아래 (격자 표시 위)
@@ -1655,7 +1654,7 @@ public:
         if (QApplication::activeModalWidget() || (QApplication::focusWidget() && QApplication::focusWidget()->inherits("QLineEdit"))) return false;   // 글을 쓰는 중에는 건드리지 않는다
         QKeyEvent* k = static_cast<QKeyEvent*>(ev);
         const int key = k->key();
-        const bool hold = key == Qt::Key_W || key == Qt::Key_A || key == Qt::Key_S || key == Qt::Key_D || key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Left || key == Qt::Key_Right;
+        const bool hold = key == Qt::Key_W || key == Qt::Key_A || key == Qt::Key_S || key == Qt::Key_D || key == Qt::Key_Shift || key == Qt::Key_Left || key == Qt::Key_Right;
         if (key == Qt::Key_Escape && mouseLook_) {   // Esc: 마우스를 풀어 메뉴를 쓸 수 있게
             if (ev->type() == QEvent::ShortcutOverride) { ev->accept(); return false; }
             if (ev->type() == QEvent::KeyPress) setMouseLook(false);
