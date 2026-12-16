@@ -75,9 +75,10 @@ struct Player {
     double markT;           // game2: 표식 화살에 맞아 위치가 드러난 남은 시간
     double holdW;           // game2 화면: 팔 층이 얼마나 덮었나 (0 빈손 ~ 1 드는 자세). 들고 내릴 때 0.2 초쯤 섞어 넘어간다
     double airT, landT;     // game2 점프: 뛰어오른 뒤 지난 시간(공중일 때), 내려앉은 뒤 남은 착지 자세 시간
+    bool wasActing;         // game2 화면: 지난 그림에서 동작(공격·대시 ...) 중이었나 (끝나면 걸음 위상을 발 자리에 맞춘다)
     double ikL, ikR, ikHip; // game2 발 IK: 왼·오른발 밑 땅이 몸 기준보다 높은 만큼(m, 부드럽게 따라감), 골반을 내린 만큼
     double leanAng, lastVf; // game2 화면: 출발·멈춤으로 몸이 앞뒤로 쏠린 각도(라디안, + 앞)와 지난 틱의 앞쪽 속도
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), airT(0), landT(0), ikL(0), ikR(0), ikHip(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), twoHand(false), slowT(0), slowK(0), stealth(0), blockT(0), markT(0), airT(0), landT(0), wasActing(false), ikL(0), ikR(0), ikHip(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; for (int i = 0; i < 3; i++) skillCd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -296,6 +297,7 @@ private:
     void moveBy(size_t i, double vx, double vy);                  // 접속자 i 를 (vx, vy) 만큼 옮긴다 (장애물/사람에 밀리고 물가에서 멈춘다)
     void stepAct(Player& p, size_t i, double dt);                  // game2 동작 진행 (미끄러짐, 판정)
     bool invulnerable(const Player& p) const;                      // 회피/구르기 중 무적 구간
+    bool recoverable(const Player& p) const;
     void emitFx(int kind, int who, double x, double y, double z, double dx, double dy, double dz);
     Array<FxEvent> fx_;
     void doSkill(Player& p, size_t i, int slot);                   // game2 기술이 나가는 순간 (판정 시각)
