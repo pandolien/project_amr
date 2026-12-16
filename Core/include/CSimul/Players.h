@@ -276,6 +276,9 @@ public:
     double GroundAt(double x, double y) const;                     // 표 밖은 아주 낮은 값(바다). 표를 안 읽었으면 어디나 평평한 땅(1 m)
     int ObstacleCount() const { return static_cast<int>(obs_.size()); }
     bool HasGround() const { return gw_ > 0; }
+    double GroundMinX() const { return ox_; }                       // 땅 높이 표의 범위 (game2: 맵 왼쪽 아래 모서리와 한 변 길이)
+    double GroundMinY() const { return oy_; }
+    double GroundSpan() const { return gw_ > 1 ? (gw_ - 1) * cell_ : 0; }
 
     static String CleanName(const String& in);                     // JSON 을 깨뜨릴 글자를 바꾼다 (한글 등 UTF-8 은 그대로)
     static String CleanText(const String& in, int maxChars);      // 채팅 글: 조절 문자 제거, 따옴표/역슬래시 치환, 글자 수 제한 (UTF-8 글자 단위)

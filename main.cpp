@@ -1573,8 +1573,11 @@ public:
     void updateHud(const simul::sim::Player* me) {
         static const char* kCls[3] = {"암살자", "창병", "궁수"};
         static const char* kZones[9] = {"사냥꾼 숲", "모래 협곡", "강변 어촌", "안개 늪", "잿빛 성터", "버려진 광산", "설원 마을", "불의 화산", "수도원 평원"};
-        const int zx = qBound(0, static_cast<int>(floor((me->x + 450.0) / 300.0)), 2);
-        const int zy = qBound(0, static_cast<int>(floor((me->y + 450.0) / 300.0)), 2);
+        // 구역 3x3: 맵 크기는 땅 높이 표에서 (tools/make_game2_map.js 의 SIZE, 지금 600 m)
+        const simul::sim::PlayerWorld& gw = game_->World();
+        const double zw = gw.GroundSpan() > 0 ? gw.GroundSpan() / 3.0 : 200.0;
+        const int zx = qBound(0, static_cast<int>(floor((me->x - (gw.GroundSpan() > 0 ? gw.GroundMinX() : -300.0)) / zw)), 2);
+        const int zy = qBound(0, static_cast<int>(floor((me->y - (gw.GroundSpan() > 0 ? gw.GroundMinY() : -300.0)) / zw)), 2);
         QString t = QString::fromUtf8("<b>%1</b> · HP %2 · %3 (%4, %5)").arg(QString::fromUtf8(me->cls >= 0 ? kCls[me->cls] : "-")).arg(static_cast<int>(me->hp + 0.5))
                         .arg(QString::fromUtf8(kZones[zy * 3 + zx])).arg(static_cast<int>(me->x)).arg(static_cast<int>(me->y));
         if (const simul::sim::Player* lk = lockId_ ? game_->World().Find(lockId_) : nullptr)
