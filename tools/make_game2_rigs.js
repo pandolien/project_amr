@@ -499,7 +499,7 @@ function footAt(f, g, m, side) {   // 위상 f(0=뒤꿈치 딛기)에서 발목 
 }
 function gait(S, aL, aR, G, dir) {
   dir = dir || 'F';
-  const g = G[dir === 'B' ? 'F' : dir] ? { ...G, ...G[dir === 'B' ? 'B' : dir] } : G;
+  const g = G[dir] ? { ...G, ...G[dir] } : { ...G };   // 방향별 값(B·L·R)으로 덮어쓴다
   const N = 32, keys = [], TAU = Math.PI * 2, sideways = dir === 'L' || dir === 'R';
   const m = dir === 'L' ? [-1, 0] : dir === 'R' ? [1, 0] : dir === 'B' && g.backpedal ? [0, -1] : [0, 1];
   const bs = g.backpedal ? -1 : 1;   // 뒷걸음질: 다리 앞뒤가 반대라 골반·어깨 돌림과 팔 흔들기 방향도 반대
@@ -658,6 +658,13 @@ function locomotion(S, armSwing) {   // 서기, 걷기, 뛰기 (팔 흔들기 �
     B: { backpedal: true, v: 3.0, len: 0.5, beta: 0.42, h: 0.86, straight: 0.97, lift: 0.07, kick: 0.12, land: 28, bodyLean: 6, lean: 3, footBack: 0, arm: 24, elbow: 85, pelvisYaw: 8, twist: 10, flightUp: 0.015 }, L: { v: 3.0, len: 0.46, beta: 0.4, width: 0.06, cross: 0.07, crossBow: 0.08, lift: 0.1, kick: 0.04, h: 0.88 }, R: { v: 3.0, len: 0.46, beta: 0.4, width: 0.06, cross: 0.07, crossBow: 0.08, lift: 0.1, kick: 0.04, h: 0.88 } };   // 옆으로 뛰기: 발이 엇갈리며 게임 속도(뛰기 5 x 0.6)와 같은 보폭
   // 8 방향: 앞·뒤·왼쪽·오른쪽 네 동작을 만들고, 대각선은 게임이 이웃한 둘을 섞는다 (위상을 맞춰 섞는다)
   const out = { Idle: idle };
+  // 팔 층 (드는 자세): 게임은 이 동작들에서 팔 마디(빗장뼈~손)만 가져다 걷기·뛰기 위에 덮어쓴다 (이름 앞: Hold2_ 두 팔, HoldR_ 오른팔, HoldL_ 왼팔).
+  //   팔 각도는 싸움 자세와 상관없는 절대값이다. 숨쉬듯 아주 조금 오르내린다
+  const holdClip = (arms) => { const k = (b) => { const o = {}; for (const j of Object.keys(arms)) o[j] = arms[j].map((v, i) => v + (i === 0 ? b : 0)); return o; };
+    return { len: 2.0, loop: true, interp: 'spline', keys: [[0, k(0)], [1.0, k(2)], [2.0, k(0)]] }; };
+  out.Hold2_Box = holdClip({ LArm: [32, -14, 0], RArm: [32, 14, 0], LFore: [72, 0, 0], RFore: [72, 0, 0], LHand: [0, 0, -20], RHand: [0, 0, 20] });   // 상자를 두 팔로 가슴 앞에 안기
+  out.HoldR_Torch = holdClip({ RArm: [22, -12, 0], RFore: [88, 0, 0], RHand: [-12, 0, 0] });   // 횃불·등불: 오른손을 앞으로, 아래팔을 세워 쥐기
+  out.HoldR_Sack = holdClip({ RArm: [128, -26, 0], RFore: [138, 0, 0], RHand: [10, 0, 0] });   // 자루: 오른 어깨에 메고 손으로 잡기
   for (const [nm, g] of [['Walk', W], ['Run', R]]) for (const d of ['F', 'B', 'L', 'R']) out[nm + (d === 'F' ? '' : d)] = gait(S, aL, aR, g, d);
   return out;
 }
@@ -773,7 +780,7 @@ function archerClips(S) {
   c.RollAttack = rollAttack(S, [[0, slide], [0.12, { ...slide, RFore: [88, 0, 0] }], [0.25, slide], [0.45, {}]], 0.45);
   return c;
 }
-const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack'];
+const CLIP_ORDER = ['Idle', 'Walk', 'WalkB', 'WalkL', 'WalkR', 'Run', 'RunB', 'RunL', 'RunR', 'Attack', 'Dodge', 'DashAttack', 'Roll', 'RollAttack', 'HeavyAttack', 'Hold2_Box', 'HoldR_Torch', 'HoldR_Sack'];
 const clipNames = (clips) => CLIP_ORDER.flatMap((n) => (n === 'Attack' && clips.Attack1 ? ['Attack1', 'Attack2'] : [n])).filter((n) => clips[n]);
 
 // ---------------------------------------------------------------- 발 고정 (기구학): 공격·서기·회피 동작을 깔끔하게

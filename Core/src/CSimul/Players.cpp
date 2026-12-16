@@ -1025,6 +1025,13 @@ bool Players::LoadPuppet(const String& text) {
     return true;
 }
 
+bool Players::SetHold(int id, const String& clip) {
+    Player* p = world_.Find(id);
+    if (!p) return false;
+    p->hold = clip;
+    return true;
+}
+
 bool Players::LoadClassPuppet(int cls, const String& text, const String& partDir) {
     if (cls < 0 || cls >= PlayerWorld::kClasses) return false;
     Puppet pu;
@@ -1126,10 +1133,10 @@ void tlerp(double* a, const double* b, double u) {   // 이동은 직선, 회전
 
 // 두 자세를 섞는다. 뼈대 정보가 있으면 마디마다 부모 기준(관절 각도)으로 바꿔 섞은 뒤 다시 이어 붙인다:
 // 팔이 앞에서 뒤로 크게 돌아도 어깨에서 떨어지지 않는다 (마디마다 따로 섞으면 이동과 회전이 따로 놀아 팔이 빠져 보인다)
-void Players::blendPose(const Puppet& pu, double* a, const double* b, double mix) const {
+void Players::blendPose(const Puppet& pu, double* a, const double* b, double mix, const bool* mask) const {
     const int n = pu.parts;
     if (pu.parent.empty()) {
-        for (int k = 0; k < n; k++) tlerp(a + k * 7, b + k * 7, mix);
+        for (int k = 0; k < n; k++) if (!mask || mask[k]) tlerp(a + k * 7, b + k * 7, mix);
         return;
     }
     Array<double> wa(static_cast<size_t>(n) * 7), wb(static_cast<size_t>(n) * 7), out(static_cast<size_t>(n) * 7);
@@ -1145,7 +1152,7 @@ void Players::blendPose(const Puppet& pu, double* a, const double* b, double mix
             tinv(&wa[static_cast<size_t>(pa) * 7], inv); tmul(inv, &wa[static_cast<size_t>(k) * 7], la);
             tinv(&wb[static_cast<size_t>(pa) * 7], inv); tmul(inv, &wb[static_cast<size_t>(k) * 7], lb);
         }
-        tlerp(la, lb, mix);
+        if (!mask || mask[k]) tlerp(la, lb, mix);
         double* w = &out[static_cast<size_t>(k) * 7];
         if (pa < 0) for (int c = 0; c < 7; c++) w[c] = la[c];
         else tmul(&out[static_cast<size_t>(pa) * 7], la, w);   // 부모는 앞 번호라 이미 섞여 있다
@@ -1261,6 +1268,21 @@ void Players::posePuppet(Engine& e, Player* p, double dt) {
             blendPose(pu, &pose[0], &next[0], fadeK);
         }
         for (size_t c = 0; c < pose.size(); c++) p->poseOut[c] = pose[c];
+        // 팔 층: 무언가를 들고 있으면 팔 마디만 드는 자세로 덮어쓴다 (다리·골반·몸통은 걷기·뛰기 그대로, 팔은 가슴을 따라간다).
+        //   공격·회피 중이나 쓰러지면 팔 층을 내려 동작이 팔을 쓰게 한다. 들고 내릴 때는 0.2 초쯤 섞는다
+        const PuppetClip* hc = NULL;
+        if (!p->hold.empty()) for (size_t i = 0; i < pu.clips.size(); i++) if (pu.clips[i].name == p->hold) hc = &pu.clips[i];
+        const double holdWant = (hc && !acting && !p->dead) ? 1.0 : 0.0;
+        p->holdW += (holdWant - p->holdW) * (1.0 - exp(-dt / 0.07));
+        if (hc && p->holdW > 1e-3 && pu.parts >= 12) {
+            const bool two = p->hold.compare(0, 6, "Hold2_") == 0, left = two || p->hold.compare(0, 6, "HoldL_") == 0, right = two || p->hold.compare(0, 6, "HoldR_") == 0;
+            Array<bool> mask(static_cast<size_t>(pu.parts), false);
+            for (int k = 4; k <= 7; k++) mask[static_cast<size_t>(k)] = left;    // 왼 빗장뼈·위팔·아래팔·손
+            for (int k = 8; k <= 11; k++) mask[static_cast<size_t>(k)] = right;  // 오른 빗장뼈·위팔·아래팔·손
+            Array<double> hp(static_cast<size_t>(pu.parts) * 7);
+            for (int k = 0; k < pu.parts; k++) puppetPose(pu, *hc, p->animT, true, k, &hp[static_cast<size_t>(k) * 7]);
+            blendPose(pu, &pose[0], &hp[0], p->holdW, &mask[0]);
+        }
     }
     for (int k = 0; k < pu.parts && k <= static_cast<int>(p->partModels.size()); k++) {
         const Handle h = e.Find(k == 0 ? p->model : p->partModels[static_cast<size_t>(k - 1)]);

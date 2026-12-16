@@ -65,8 +65,10 @@ struct Player {
     Array<double> poseOut;  // game2 화면: 지난 틱에 마디마다 놓은 자세 (마디 x 7). 동작이 바뀌면 여기서 새 동작으로 부드럽게 넘어간다
     String poseKey;         // game2 화면: 지난 틱의 동작 이름 (Idle / Walk / Run / 공격 이름)
     double poseBlend;       // game2 화면: 동작이 바뀐 뒤 섞어 넘어가는 시간이 얼마나 남았나 (s)
+    String hold;            // game2 화면: 들고 있는 것의 팔 자세 동작 이름 (빈 문자열 = 빈손). Hold2_ 두 팔, HoldR_ 오른팔, HoldL_ 왼팔만 덮어쓴다
+    double holdW;           // game2 화면: 팔 층이 얼마나 덮었나 (0 빈손 ~ 1 드는 자세). 들고 내릴 때 0.2 초쯤 섞어 넘어간다
     double leanAng, lastVf; // game2 화면: 출발·멈춤으로 몸이 앞뒤로 쏠린 각도(라디안, + 앞)와 지난 틱의 앞쪽 속도
-    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
+    Player() : id(0), x(0), y(0), z(0), yaw(0), fwd(0), side(0), run(0), inYaw(0), sayLeft(0), sayId(0), hp(100), sinceHit(99), lastMelee(false), weapon(0), weaponShown(-1), swing(0), jumpH(0), jumpV(0), dead(false), respawnLeft(0), hasRanged(false), grenades(0), stun(0), smoke(false), tx(0), ty(0), animT(0), lastX(0), lastY(0), atkId(0), cls(-1), act(0), actId(0), combo(0), actT(0), actLen(0), actDx(0), actDy(0), actDist(0), actYaw(0), actHit(true), actCd(0), mvx(0), mvy(0), poseBlend(0), holdW(0), leanAng(0), lastVf(0) { for (int i = 0; i < 5; i++) cd[i] = 0; }
 };
 
 // 건물 내부: 문 앞(밖)에서 B 를 누르면 지도 밖에 따로 놓인 방으로 옮겨지고, 방 안 문 앞에서 B 를 누르면 도로 나온다.
@@ -332,6 +334,8 @@ public:
     // game2: 직업(0 암살자, 1 창병, 2 궁수)의 마디 인형 (<이름>_parts/<이름>_anim.txt). partDir 은 spawner->AddPart 에 넘길 마디 모델 앞부분 (예: "assassin_parts/")
     // 앞쪽이 GLB -Z 로 만들어져 있어 몸을 반 바퀴 돌려 올린다
     bool LoadClassPuppet(int cls, const String& text, const String& partDir);
+    // game2: 팔 층. 걷기·뛰기(하체 층)와 따로, 팔 마디(빗장뼈~손)를 드는 자세 동작으로 덮어쓴다. clip 은 "Hold2_Box" 같은 동작 이름, 빈 문자열이면 빈손(팔을 흔든다)
+    bool SetHold(int id, const String& clip);
     PlayerWorld& World() { return world_; }
     void SetSpawner(PlayerSpawner* s) { spawner_ = s; }
     void SetNext(Listener* l) { next_ = l; }                       // 순찰 등 다른 Listener 도 같이 부른다
@@ -356,7 +360,7 @@ private:
     void attachFighter(Player* p);
     void poseFighter(Engine& e, Player* p);
     void posePuppet(Engine& e, Player* p, double dt);
-    void blendPose(const Puppet& pu, double* a, const double* b, double mix) const;   // 자세 a 를 b 쪽으로 mix 만큼 (관절 기준으로) 섞는다
+    void blendPose(const Puppet& pu, double* a, const double* b, double mix, const bool* mask = NULL) const;   // mask 가 있으면 mask[k] 인 마디만 섞는다 (나머지는 a 그대로, 자식은 따라온다)   // 자세 a 를 b 쪽으로 mix 만큼 (관절 기준으로) 섞는다
     bool puppetPose(const Puppet& pu, const PuppetClip& c, double t, bool loop, int part, double* o) const;   // 시각 t 의 마디 자세 (프레임 사이는 이어 붙인다)
     bool addBody(Player* p);                                       // 마디 인형(직업이 있으면 그 직업의 인형)이나 주민 모델을 올린다
     void removeBody(Player* p);
