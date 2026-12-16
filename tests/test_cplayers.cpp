@@ -439,11 +439,11 @@ void testGame2() {
     w.Act(1, PlayerWorld::kActHeavy);   // 암살자 뛰어들며 찌르기
     for (int i = 0; i < 12; i++) w.Step(0.05);
     check(b->hp == hp, "회피 무적 중에는 강공격을 맞지 않는다 (판정 0.5 초는 회피 무적 0.4 초 뒤라 b 는 이미 3 m 물러났다)");
-    // 달리면서 평타 = 대시 공격 (앞으로 간다)
+    // 질주하면서 평타 = 대시 공격 (앞으로 간다). 기본 이동(달리기)에서는 그냥 평타
     for (int i = 0; i < 20; i++) w.Step(0.05);
-    w.SetInput(1, 1, 0, 1, 0);
+    w.SetInput(1, 1, 0, 2, 0);
     const double y0 = a->y;
-    check(w.Act(1, PlayerWorld::kActAttack) && a->act == PlayerWorld::kActDash, "달리며 평타는 대시 공격");
+    check(w.Act(1, PlayerWorld::kActAttack) && a->act == PlayerWorld::kActDash, "질주하며 평타는 대시 공격");
     for (int i = 0; i < 16; i++) w.Step(0.05);   // 대시 공격 0.8 초
     w.SetInput(1, 0, 0, 0, 0);
     w.Step(0.05);
@@ -467,6 +467,24 @@ void testGame2() {
 }
 
 // 파티클: 뿌리면 개수만큼 생기고, 수명이 지나면 사라지고, 바닥 아래로 안 내려간다
+void testGame2Speeds() {   // game2: 기본 달리기(직업별), Shift 질주(x1.4), Ctrl 걷기 1.4 m/s. 걸음 동작 재생 기준 속도(gaitBase)
+    const double run[3] = {5.5, 4.8, 5.0};
+    for (int c = 0; c < 3; c++)
+        for (int mode = 0; mode < 3; mode++) {
+            PlayerWorld w;
+            w.Join(1, "a");
+            w.SetClass(1, c);
+            Player* p = w.Find(1);
+            w.SetInput(1, 1, 0, mode, 0.0);
+            for (int i = 0; i < 60; i++) w.Step(1.0 / 60);
+            const double y0 = p->y;
+            for (int i = 0; i < 60; i++) w.Step(1.0 / 60);
+            const double want = mode == 0 ? 1.4 : run[c] * (mode == 2 ? 1.4 : 1.0);
+            check(near(y0 - p->y, want, 0.05), "game2 이동 속도 (걷기 1.4 / 직업별 달리기 / 질주 x1.4)");
+            check(near(p->gaitBase, mode == 0 ? 1.4 : 5.0, 1e-9), "걸음 동작 기준 속도");
+        }
+}
+
 void testParticles() {
     Particles ps;
     ParticleDesc d = Particles::Preset(Particles::kHitSpark, 0);
@@ -581,6 +599,7 @@ int main() {
     testPacks();
     testEnemies();
     testGame2();
+    testGame2Speeds();
     if (g_fail == 0) printf("OK: test_cplayers\n");
     return g_fail == 0 ? 0 : 1;
 }
