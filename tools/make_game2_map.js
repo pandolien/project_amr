@@ -1,14 +1,13 @@
-// game2 맵을 만든다: 기획 좌표 900 x 900 m 로 그리고 내보낼 때 가로·세로를 SIZE / 900 배로 줄인다 (지금 600 x 600 m, 높이는 그대로), 3 x 3 = 9구역 (기획서 4부 맵 v4 기준). 간결한 첫 판: 지형 높이·색, 성터·해자·다리, 간단한 랜드마크만.
+// game2 맵을 만든다: 600 x 600 m 성곽 도시 (2026-12-16 사용자 참고 그림: 겹겹 성벽, 언덕 위 대성당, 강 협곡과 다리, 빽빽한 집).
 //   node tools/make_game2_map.js [출력 폴더]   (기본: Data/Object/game2)
 // 만드는 것
-//   game2_map.glb   지도 모델 (노드: Terrain, Water, Castle, Bridges, Trees, Houses, Landmarks, Starts)
-//   ground.txt      땅 높이 표 (5 m 칸). 물(해자, 강, 늪 웅덩이)은 낮아서 걸을 수 없다
-//   obstacles.txt   나무·집 같은 원 장애물 (x y 반지름)
-//   zones.txt       구역 이름과 범위 (게임 규칙에서 쓸 자리)
-// 좌표는 엔진 좌표(Z-up, m), 맵 가운데(성터)가 원점. 아래 식은 모두 기획 좌표(900 m)이고, 파일에 적을 때만 K 배 한다 (GAME2_MAP_SIZE=900 이면 원래 크기). GLB 에는 three.js 좌표(x, z, -y)로 적는다 (make_factory_map.js 와 같은 방식).
-// 구역(열 c, 행 r, 행 0 = 남쪽):  (0,2) 설원 마을  (1,2) 불의 화산  (2,2) 수도원 평원
-//                                 (0,1) 안개 늪    (1,1) 잿빛 성터  (2,1) 버려진 광산
-//                                 (0,0) 사냥꾼 숲  (1,0) 모래 협곡  (2,0) 강변 어촌
+//   game2_map.glb   지도 모델 (노드: Terrain, Water, Bridges, Walls, Cathedral, Houses, Props, Trees, Rocks, Starts)
+//   ground.txt      땅 높이 표 (2 m 칸). 강(협곡 바닥)은 낮아서 걸을 수 없다
+//   obstacles.txt   성벽·탑·집·나무 같은 원 장애물 (x y 반지름)
+//   zones.txt       구역(층) 이름과 출발 자리
+// 좌표는 엔진 좌표(Z-up, m), 맵 가운데(대성당)가 원점. GLB 에는 three.js 좌표(x, z, -y)로 적는다 (make_factory_map.js 와 같은 방식).
+// 층: 대성당 언덕(반지름 55, 높이 14) / 가운데 시가지(~140, 높이 7) / 바깥 시가지(~238, 높이 2) / 성 밖 들판(가장자리 절벽).
+//     성문: 언덕 남쪽 1곳(오르막), 가운데·바깥 성벽은 대각선 4곳. 출발은 네 모서리 밖 야영지.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -17,8 +16,8 @@ fs.mkdirSync(outDir, { recursive: true });
 
 // ---------------------------------------------------------------- 도형 (make_factory_map.js 와 같다)
 const lin = (c) => { const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return [f((c >> 16) & 255), f((c >> 8) & 255), f(c & 255)]; };
-// 맵 크기: 900 m 는 걷기·뛰기로 너무 넓어 600 m 로 줄였다 (2026-12-16 사용자). 집·성벽 같은 것도 가로로 같이 줄어든다 (맵은 나중에 다시 그린다)
-const SIZE = Number(process.env.GAME2_MAP_SIZE || 600), K = SIZE / 900;
+// 맵 크기: 600 m (2026-12-16 사용자: 900 m 는 너무 넓다). 아래 식은 600 m 기준이고, GAME2_MAP_SIZE 를 주면 가로·세로만 그 배율로 늘이거나 줄인다
+const S = 600, SIZE = Number(process.env.GAME2_MAP_SIZE || S), K = SIZE / S;
 const sc = (q) => [q[0] * K, q[1] * K, q[2]];
 function Mesh() { this.p = []; this.n = []; this.c = []; }
 Mesh.prototype.tri = function (a, b, c, col) {
@@ -71,153 +70,250 @@ Mesh.prototype.stairs = function (x0, y0, x1, y1, zA, zB, alongY, col, col2) {  
   }
 };
 
-// ---------------------------------------------------------------- 맵 데이터
-const S = 900, H2 = S / 2;
+Mesh.prototype.triC = function (a, b, c, ca, cb, cc) {   // 꼭짓점마다 색 (지형: 구역 색이 부드럽게 섞인다)
+  a = sc(a); b = sc(b); c = sc(c);
+  const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const l = Math.hypot(n[0], n[1], n[2]) || 1; n = n.map((x) => x / l);
+  [[a, ca], [b, cb], [c, cc]].forEach(([q, col]) => { const rgb = lin(col); this.p.push(q[0], q[2], -q[1]); this.n.push(n[0], n[2], -n[1]); this.c.push(rgb[0], rgb[1], rgb[2]); });
+};
+// 돌린 상자: 가운데 (cx, cy), 앞뒤 길이 len(축 방향 ang), 폭 wid, 높이 z0..z1
+Mesh.prototype.obox = function (cx, cy, ang, len, wid, z0, z1, col, top) {
+  const ca = Math.cos(ang), sa = Math.sin(ang), hl = len / 2, hw = wid / 2;
+  const P = (s, t, z) => [cx + ca * s - sa * t, cy + sa * s + ca * t, z];
+  const c = [P(-hl, -hw), P(hl, -hw), P(hl, hw), P(-hl, hw)].map((p) => [p[0], p[1]]);
+  for (let i = 0; i < 4; i++) { const p = c[i], q = c[(i + 1) % 4]; this.quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], col); }
+  this.quad([c[0][0], c[0][1], z1], [c[1][0], c[1][1], z1], [c[2][0], c[2][1], z1], [c[3][0], c[3][1], z1], top || col);
+};
+// 돌린 박공지붕: 용마루가 ang 방향
+Mesh.prototype.roof = function (cx, cy, ang, len, wid, z0, h, col, wallCol) {
+  const ca = Math.cos(ang), sa = Math.sin(ang), hl = len / 2, hw = wid / 2;
+  const P = (s, t, z) => [cx + ca * s - sa * t, cy + sa * s + ca * t, z];
+  this.quad(P(-hl, -hw, z0), P(hl, -hw, z0), P(hl, 0, z0 + h), P(-hl, 0, z0 + h), col);
+  this.quad(P(hl, hw, z0), P(-hl, hw, z0), P(-hl, 0, z0 + h), P(hl, 0, z0 + h), col);
+  this.tri(P(hl, -hw, z0), P(hl, hw, z0), P(hl, 0, z0 + h), wallCol || col);
+  this.tri(P(-hl, hw, z0), P(-hl, -hw, z0), P(-hl, 0, z0 + h), wallCol || col);
+};
+
+// ---------------------------------------------------------------- 맵 데이터 (성곽 도시, 실제 m)
+// 한가운데 언덕 위 대성당(높이 14) → 성벽 → 가운데 시가지(높이 7) → 성벽 → 바깥 시가지(높이 2) → 바깥 성벽 → 성 밖 들판·숲·가장자리 절벽.
+// 강 협곡이 서쪽·남쪽으로 시가지를 휘감아 흐르고, 길이 강을 건너는 곳마다 다리. 네 모서리 밖 야영지에서 출발해 대각선 성문으로 들어온다.
+const H2 = S / 2;
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-const ZONES = [
-  ['사냥꾼 숲', 0, 0, 0x5f9a4a], ['모래 협곡', 1, 0, 0xd8b27a], ['강변 어촌', 2, 0, 0x8fbf6a],
-  ['안개 늪', 0, 1, 0x5d7f6b], ['잿빛 성터', 1, 1, 0x9c9a8e], ['버려진 광산', 2, 1, 0x8d8b84],
-  ['설원 마을', 0, 2, 0xe8eef2], ['불의 화산', 1, 2, 0x6b4a3f], ['수도원 평원', 2, 2, 0xb9c77a],
-];
-// 맵 좌표 u, v (0..900, 기획 그림과 같다) <-> 엔진 x, y (가운데 0)
-const toU = (x) => x + H2, toV = (y) => y + H2;
-function zoneAt(x, y) {   // 구불구불한 경계 (기획 그림 make_map4.py 와 같은 식)
-  const u = toU(x), v = toV(y);
-  const uw = u + 28 * Math.sin(v / 47) + 12 * Math.sin(v / 17), vw = v + 28 * Math.cos(u / 53) + 12 * Math.sin(u / 19);
-  const c = Math.max(0, Math.min(2, Math.floor(uw / 300))), r = Math.max(0, Math.min(2, Math.floor(vw / 300)));
-  return r * 3 + c;   // ZONES 순서와 같다
-}
-const R_MOAT = 118, MOAT_W = 9;
-const SWAMP_POOLS = []; for (let i = 0; i < 14; i++) SWAMP_POOLS.push([-300 + (rnd() - 0.5) * 180, (rnd() - 0.5) * 180, 6 + rnd() * 9]);
-const sig = (t) => 1 / (1 + Math.exp(-t / 12));   // 구역 경계를 20 m 남짓 부드럽게 잇는다 (절벽이 생기지 않게)
-function zoneWeights(x, y) {
-  const u = toU(x), v = toV(y);
-  const uw = u + 28 * Math.sin(v / 47) + 12 * Math.sin(v / 17), vw = v + 28 * Math.cos(u / 53) + 12 * Math.sin(u / 19);
-  const a = [1 - sig(uw - 300), sig(uw - 300) * (1 - sig(uw - 600)), sig(uw - 600)];
-  const b = [1 - sig(vw - 300), sig(vw - 300) * (1 - sig(vw - 600)), sig(vw - 600)];
-  const w = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) w.push(a[c] * b[r]); return w;
-}
-function heightAt(x, y) {   // 엔진 좌표 -> 땅 높이 (m). 물은 음수
-  const u = toU(x), v = toV(y), w = zoneWeights(x, y), d = Math.hypot(x, y);
-  let h = 1.6 + 0.8 * Math.sin(u / 41) * Math.cos(v / 53);
-  h += w[6] * (6 + 5 * Math.sin(u / 33) * Math.sin(v / 29));                              // 설원: 언덕
-  const dv = Math.hypot(u - 450, v - 770); h += 45 * Math.exp(-dv * dv / (2 * 70 * 70)); if (dv < 18) h -= 10 * (1 - dv / 18);   // 화산 + 분화구
-  h += w[1] * (4 + 6 * Math.abs(Math.sin(u / 23)) * Math.abs(Math.cos(v / 31)));          // 협곡: 바위 언덕
-  h += w[5] * (3 + 3 * Math.sin(u / 19) * Math.cos(v / 23));                              // 광산: 거친 땅
-  h -= w[3] * 1.0;                                                                          // 늪: 낮다
-  if (w[3] > 0.5) for (const p of SWAMP_POOLS) if (Math.hypot(x - p[0], y - p[1]) < p[2]) h = -1.5;   // 늪 웅덩이
-  if (u > 600 && v < 450 && Math.abs(v - (230 - 60 * Math.sin((u - 600) / 95))) < 10) h = -2;   // 어촌: 강
-  if (Math.abs(d - R_MOAT) < MOAT_W) h = -2.5;                                             // 해자
-  else if (d < R_MOAT - MOAT_W) h = 2;                                                     // 성터 안은 평평
-  if (Math.abs(d - R_MOAT) < MOAT_W + 3 && (Math.abs(x) < 6 || Math.abs(y) < 6)) h = 2;    // 다리 4곳 (건널 수 있다)
+const R_CORE = 55, R_MID = 140, R_OUT = 238;        // 성벽 반지름: 대성당 언덕, 가운데 시가지, 바깥 시가지
+const Z_CORE = 20, Z_MID = 9, Z_OUT = 2;            // 각 층 땅 높이
+const lerp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
+const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+// 강 (꺾은선을 부드럽게 다시 뽑는다)
+const RIVER_PTS = [[-300, 62], [-258, 55], [-215, 40], [-176, -2], [-160, -62], [-114, -122], [-38, -166], [50, -172], [108, -162], [140, -215], [150, -300]];
+const RIVER = (() => { const out = []; for (let i = 0; i < RIVER_PTS.length - 1; i++) { const p0 = RIVER_PTS[Math.max(0, i - 1)], p1 = RIVER_PTS[i], p2 = RIVER_PTS[i + 1], p3 = RIVER_PTS[Math.min(RIVER_PTS.length - 1, i + 2)]; for (let k = 0; k < 12; k++) { const t = k / 12, t2 = t * t, t3 = t2 * t; out.push([0, 1].map((d) => 0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3))); } } out.push(RIVER_PTS[RIVER_PTS.length - 1]); return out; })();
+const RIVER_W = 7, BANK = 13;                        // 물 반폭, 협곡 벽 끝
+function segDist(x, y, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1; const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)); return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t); }
+function riverDist(x, y) { let d = 1e9; for (let i = 0; i < RIVER.length - 1; i++) d = Math.min(d, segDist(x, y, RIVER[i], RIVER[i + 1])); return d; }
+// 길: 대각선 큰길 4개(바깥 성문 → 언덕 아래), 고리 길 3개, 남쪽 언덕 오르막
+const DIAG = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) => [a / Math.SQRT2, b / Math.SQRT2]);
+const STREET_W = 4.5;
+const RINGS = [66, 118, 218];
+const ROADS = [];
+DIAG.forEach(([ux, uy]) => ROADS.push([[ux * 60, uy * 60], [ux * 275, uy * 275]]));
+RINGS.forEach((r) => { const n = Math.round(r / 4); for (let i = 0; i < n; i++) { const a0 = 2 * Math.PI * i / n, a1 = 2 * Math.PI * (i + 1) / n; ROADS.push([[r * Math.cos(a0), r * Math.sin(a0)], [r * Math.cos(a1), r * Math.sin(a1)]]); } });
+ROADS.push([[0, -40], [0, -RINGS[1]]]);   // 남쪽: 언덕 성문 오르막 → 가운데 고리
+ROADS.push([[0, RINGS[0]], [0, RINGS[1]]]); ROADS.push([[RINGS[0], 0], [RINGS[1], 0]]); ROADS.push([[-RINGS[0], 0], [-RINGS[1], 0]]);
+function roadDist(x, y) { let d = 1e9; for (const s of ROADS) d = Math.min(d, segDist(x, y, s[0], s[1])); return d; }
+const PLAZAS = []; DIAG.forEach(([ux, uy]) => [RINGS[1], RINGS[2]].forEach((r) => PLAZAS.push([ux * r, uy * r, 20]))); PLAZAS.push([0, -RINGS[1], 18]);
+const inPlaza = (x, y, pad) => PLAZAS.some((p) => Math.hypot(x - p[0], y - p[1]) < p[2] + (pad || 0));
+const START_R = 262;
+const STARTS = [['A', -START_R, -START_R, 0xc0392b], ['B', START_R, -START_R, 0x2e86c1], ['C', START_R, START_R, 0xf1c40f], ['D', -START_R, START_R, 0x8e44ad]];
+// 땅 높이 (물 빼고): 층과 층 사이는 짧은 절벽, 대각선 성문과 남쪽 오르막만 비탈
+function terraceAt(x, y) {
+  const r = Math.hypot(x, y);
+  let h = r < R_CORE - 3 ? Z_CORE : r < R_CORE + 3 ? lerp(Z_CORE, Z_MID, (r - R_CORE + 3) / 6) : r < R_MID - 2 ? Z_MID : r < R_MID + 4 ? lerp(Z_MID, Z_OUT, (r - R_MID + 2) / 6) : Z_OUT;
+  if (Math.abs(x) < 7 && y < 0 && r < 92 && r > 44) h = lerp(Z_CORE, Z_MID, (r - 44) / 40);   // 남쪽 오르막
+  for (const [ux, uy] of DIAG) { const along = x * ux + y * uy, side = Math.abs(-x * uy + y * ux); if (side < 7 && along > R_MID - 18 && along < R_MID + 22) h = lerp(Z_MID, Z_OUT, (along - (R_MID - 18)) / 40); }   // 대각선 성문 비탈
+  const e = Math.max(Math.abs(x), Math.abs(y));
+  if (r > R_OUT + 6) {   // 성 밖: 완만한 언덕 + 가장자리 절벽
+    const w = smooth(R_OUT + 6, R_OUT + 30, r);
+    h += w * (1.3 + 0.9 * Math.sin(x / 23) * Math.cos(y / 29) + 0.4 * Math.sin((x + y) / 13));   // 땅은 0.65 m 아래로 내려가면 못 걷는다
+    h += Math.max(0, e - 272) * 1.4 + Math.max(0, e - 288) * 2.0;
+  }
   return h;
 }
-const WATER_Z = -0.6;
+function onBridge(x, y) { return roadDist(x, y) < STREET_W + 0.5; }
+function heightAt(x, y) {   // 엔진 좌표 -> 땅 높이 (m). 물은 음수
+  const h = terraceAt(x, y), dr = riverDist(x, y);
+  if (dr < BANK && onBridge(x, y)) return h;              // 다리 위
+  if (dr < RIVER_W) return -9;
+  if (dr < BANK) return lerp(-9, h, Math.pow((dr - RIVER_W) / (BANK - RIVER_W), 0.6));   // 깎아지른 협곡 벽
+  return h;
+}
+const WATER_Z = -6.5;
 
 const nodes = {}; const M = (name) => nodes[name] || (nodes[name] = new Mesh());
 const obstacles = [];   // [x, y, r]
+const mix = (a, b, t) => { t = Math.max(0, Math.min(1, t)); const f = (s) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t); return (f(16) << 16) | (f(8) << 8) | f(0); };
 const shade = (col, k) => { const f = (s) => Math.max(0, Math.min(255, Math.round(((col >> s) & 255) * k))); return (f(16) << 16) | (f(8) << 8) | f(0); };
 
-// ---- 지형: 10 m 격자, 칸마다 구역 색 (높이에 따라 조금 밝기)
-const CELL = 10;
-function terrainCell(x, y, cs) {
-  const a = [x, y, heightAt(x, y)], b = [x + cs, y, heightAt(x + cs, y)], c = [x + cs, y + cs, heightAt(x + cs, y + cs)], dd = [x, y + cs, heightAt(x, y + cs)];
-  const zc = zoneAt(x + cs / 2, y + cs / 2);
-  let col = ZONES[zc][3];
-  const hm = (a[2] + b[2] + c[2] + dd[2]) / 4;
-  if (hm < -0.5) col = 0x7a6a4a;                                // 물 밑 바닥
-  else if (zc === 7 && hm > 30) col = 0x3b2a26;                 // 화산 꼭대기
-  else {
-    if (zc === 4) col = Math.hypot(x, y) < R_MOAT ? 0x9c9a8e : 0x9fa77f;   // 성터 안은 돌, 해자 밖은 마른 풀
-    col = shade(col, 0.96 + 0.04 * ((Math.floor(x / CELL) + Math.floor(y / CELL)) & 1) + Math.min(0.15, hm / 200));
-  }
-  M('Terrain').quad(a, b, c, dd, col);
+// ---- 지형 색: 꼭짓점마다
+function colorAt(x, y, h) {
+  const r = Math.hypot(x, y), dr = riverDist(x, y), rd = roadDist(x, y);
+  let col;
+  if (r > R_OUT + 4) {   // 성 밖: 풀밭 + 성문 앞 밭 + 가장자리 바위
+    col = mix(0x4a5838, 0x5c6443, 0.5 + 0.5 * Math.sin(x / 31) * Math.cos(y / 37));
+    const fa = Math.atan2(y, x), nearGate = DIAG.some(([ux, uy]) => Math.abs(fa - Math.atan2(uy, ux)) < 0.35);
+    if (nearGate && r < R_OUT + 32 && rd > 6) col = (Math.floor((x - y) / 7) & 1) ? 0x706c46 : 0x55663a;
+    const e = Math.max(Math.abs(x), Math.abs(y)); col = mix(col, 0x6a665e, smooth(270, 285, e));
+  } else if (r < R_CORE + 2) col = 0x7c766b;                 // 언덕 위 광장 (돌)
+  else if (r < R_MID) col = 0x675e50;                       // 가운데 시가지 흙길
+  else col = 0x625a4b;                                       // 바깥 시가지
+  if (r < R_OUT + 4) col = mix(col, 0x857c6c, 1 - smooth(STREET_W - 1, STREET_W + 1, rd));   // 돌길
+  if (r < R_OUT + 4 && inPlaza(x, y)) col = 0x81796a;
+  if (r > R_OUT + 4 && rd < STREET_W) col = mix(col, 0x8a7a5a, 1 - smooth(STREET_W - 1.5, STREET_W, rd));   // 성 밖 흙길
+  if (dr < BANK && !onBridge(x, y)) col = mix(0x34322f, 0x5a554d, (h + 9) / 14);   // 협곡 벽·바닥
+  if (Math.abs(Math.hypot(x, y) - R_CORE) < 3.5 || Math.abs(Math.hypot(x, y) - R_MID - 1) < 3.5) if (h < Z_CORE - 0.5 && h > Z_OUT + 0.5) col = 0x5a554d;   // 층 사이 절벽
+  return shade(col, 0.97 + 0.03 * Math.sin(x * 1.7 + y * 2.3));
 }
-for (let x = -H2; x < H2; x += CELL) for (let y = -H2; y < H2; y += CELL) {
-  const dc = Math.hypot(x + CELL / 2, y + CELL / 2);
-  if (Math.abs(dc - R_MOAT) < MOAT_W + 12) { const sub = 2.5; for (let i = 0; i < CELL; i += sub) for (let j = 0; j < CELL; j += sub) terrainCell(x + i, y + j, sub); }   // 해자 둘레는 촘촘히
-  else terrainCell(x, y, CELL);
-}
-// ---- 물: 해자(고리), 어촌 강, 늪 웅덩이 = 평평한 판
 {
-  const n = 72;
-  for (let i = 0; i < n; i++) {
-    const a0 = 2 * Math.PI * i / n, a1 = 2 * Math.PI * (i + 1) / n;
-    const p = (a, r) => [r * Math.cos(a), r * Math.sin(a), WATER_Z];
-    M('Water').quad(p(a0, R_MOAT - MOAT_W), p(a1, R_MOAT - MOAT_W), p(a1, R_MOAT + MOAT_W), p(a0, R_MOAT + MOAT_W), 0x3d8fc6);
+  const memo = new Map(), corner = (x, y) => { const k = x + ',' + y; let v = memo.get(k); if (!v) { const h = heightAt(x, y); v = [[x, y, h], colorAt(x, y, h)]; memo.set(k, v); } return v; };
+  const cellQuad = (x, y, cs) => { const a = corner(x, y), b = corner(x + cs, y), c = corner(x + cs, y + cs), d = corner(x, y + cs); M('Terrain').triC(a[0], b[0], c[0], a[1], b[1], c[1]); M('Terrain').triC(a[0], c[0], d[0], a[1], c[1], d[1]); };
+  const C = 4;
+  for (let x = -H2; x < H2; x += C) for (let y = -H2; y < H2; y += C) {
+    const cx = x + C / 2, cy = y + C / 2, r = Math.hypot(cx, cy);
+    const fine = riverDist(cx, cy) < BANK + 5 || Math.abs(r - R_CORE) < 7 || Math.abs(r - R_MID - 1) < 7 || roadDist(cx, cy) < STREET_W + 3 || (Math.abs(cx) < 10 && cy < 0 && r < 96);   // 절벽·강·길 가장자리만 촘촘히
+    if (fine) for (let i = 0; i < C; i += 2) for (let j = 0; j < C; j += 2) cellQuad(x + i, y + j, 2); else cellQuad(x, y, C);
   }
-  for (let u = 600; u < 900; u += 5) {
-    const yc0 = 230 - 60 * Math.sin((u - 600) / 95) - H2, yc1 = 230 - 60 * Math.sin((u + 5 - 600) / 95) - H2, x0 = u - H2, x1 = u + 5 - H2;
-    M('Water').quad([x0, yc0 - 10, WATER_Z], [x1, yc1 - 10, WATER_Z], [x1, yc1 + 10, WATER_Z], [x0, yc0 + 10, WATER_Z], 0x3d8fc6);
-  }
-  for (const p of SWAMP_POOLS) M('Water').cyl(p[0], p[1], p[2], WATER_Z - 0.01, WATER_Z, 0x4f7f7a, 12);
-  M('Water').cyl(0, 320, 12, heightAt(0, 320) + 0.5, heightAt(0, 320) + 1, 0xff6a1a, 10);   // 분화구 용암 (화산 가운데, 맵 u450 v770)
 }
-// ---- 성터: 무너진 성벽 고리 + 탑 4개 + 가운데 성채
+// ---- 강물: 꺾은선 따라 띠
+for (let i = 0; i < RIVER.length - 1; i++) {
+  const a = RIVER[i], b = RIVER[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l * (RIVER_W + 1), ny = dx / l * (RIVER_W + 1);
+  M('Water').quad([a[0] - nx, a[1] - ny, WATER_Z], [b[0] - nx, b[1] - ny, WATER_Z], [b[0] + nx, b[1] + ny, WATER_Z], [a[0] + nx, a[1] + ny, WATER_Z], 0x2f5566);
+}
+// ---- 다리: 길이 강을 건너는 곳 (길 위를 1 m 마다 짚어 물 위 구간을 찾는다)
 {
-  const n = 24, r = 80;
-  for (let i = 0; i < n; i++) {
-    if (i % 6 === 0 || rnd() < 0.2) continue;   // 문(동서남북)과 무너진 틈
-    const a0 = 2 * Math.PI * (i + 0.5) / n, a1 = 2 * Math.PI * (i + 1.5) / n;
-    const hgt = 3 + rnd() * 4;
-    const p = (a, rr, z) => [rr * Math.cos(a), rr * Math.sin(a), z];
-    M('Castle').quad(p(a0, r, 2), p(a1, r, 2), p(a1, r, 2 + hgt), p(a0, r, 2 + hgt), 0x8a8478);
-    M('Castle').quad(p(a1, r + 2, 2), p(a0, r + 2, 2), p(a0, r + 2, 2 + hgt), p(a1, r + 2, 2 + hgt), 0x7a7468);
-    M('Castle').quad(p(a0, r, 2 + hgt), p(a1, r, 2 + hgt), p(a1, r + 2, 2 + hgt), p(a0, r + 2, 2 + hgt), 0x9a948a);
+  const spans = [];
+  for (const s of ROADS) {
+    const L = Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]); let cur = null;
+    for (let t = 0; t <= L; t += 1) { const x = s[0][0] + (s[1][0] - s[0][0]) * t / L, y = s[0][1] + (s[1][1] - s[0][1]) * t / L, w = riverDist(x, y) < BANK - 1; if (w && !cur) cur = { a: [x, y], s }; if (w) cur.b = [x, y]; if (!w && cur) { spans.push(cur); cur = null; } }
+    if (cur) spans.push(cur);
   }
-  [45, 135, 225, 315].forEach((deg, k) => { const a = deg * Math.PI / 180; const h = k === 1 ? 9 : 16; M('Castle').cyl(81 * Math.cos(a), 81 * Math.sin(a), 6, 2, 2 + h, 0x7d776b, 10); obstacles.push([81 * Math.cos(a), 81 * Math.sin(a), 6.5]); });
-  M('Castle').box(-14, -14, 2, 14, 14, 12, 0x86806f); M('Castle').cone(0, 0, 13, 12, 22, 0x5b4a6e, 4);   // 가운데 성채
-  obstacles.push([0, 0, 20]);
-  for (let i = 0; i < 10; i++) { const a = rnd() * Math.PI * 2, rr = 30 + rnd() * 35; M('Castle').box(rr * Math.cos(a) - 3, rr * Math.sin(a) - 1, 2, rr * Math.cos(a) + 3, rr * Math.sin(a) + 1, 2 + 1 + rnd() * 2, 0x8a8478); }   // 엄폐물(무너진 벽 조각)
+  const done = [];
+  for (const sp of spans) {
+    const cx = (sp.a[0] + sp.b[0]) / 2, cy = (sp.a[1] + sp.b[1]) / 2; if (done.some((d) => Math.hypot(d[0] - cx, d[1] - cy) < 10)) continue; done.push([cx, cy]);
+    const ang = Math.atan2(sp.s[1][1] - sp.s[0][1], sp.s[1][0] - sp.s[0][0]), len = Math.hypot(sp.b[0] - sp.a[0], sp.b[1] - sp.a[1]) + 6, z = terraceAt(cx, cy);
+    M('Bridges').obox(cx, cy, ang, len, STREET_W * 2 + 1, z - 1.2, z + 0.05, 0x6f665a, 0x8f8574);
+    [-1, 1].forEach((sd) => { const ox = -Math.sin(ang) * sd * (STREET_W + 0.3), oy = Math.cos(ang) * sd * (STREET_W + 0.3); M('Bridges').obox(cx + ox, cy + oy, ang, len, 0.6, z, z + 1.1, 0x5e574d); });
+    [-0.3, 0.3].forEach((k) => { const px = cx + Math.cos(ang) * len * k, py = cy + Math.sin(ang) * len * k; M('Bridges').obox(px, py, ang, 3, STREET_W * 2, -9.5, z - 1.2, 0x5a544b); });   // 다리 기둥
+  }
 }
-// ---- 다리 4개
-[[0, 1], [0, -1], [1, 0], [-1, 0]].forEach(([dx, dy]) => {
-  const r0 = R_MOAT - MOAT_W - 3, r1 = R_MOAT + MOAT_W + 3;
-  if (dx) M('Bridges').box(dx * r0, -5, 1.6, dx * r1, 5, 2.1, 0x8b5a2b); else M('Bridges').box(-5, dy * r0, 1.6, 5, dy * r1, 2.1, 0x8b5a2b);
+// ---- 성벽 + 탑: 다각형, 성문 자리는 비운다
+const TOWER_COL = 0x55524c, WALL_COL = 0x625e57, WALL_TOP = 0x6e6a62, SPIRE = 0x2c3038;
+function tower(x, y, r, z0, z1, spire) { M('Walls').cyl(x, y, r, z0, z1, TOWER_COL, 10); M('Walls').cyl(x, y, r + 0.4, z1 - 0.6, z1 + 0.6, WALL_TOP, 10); if (spire) M('Walls').cone(x, y, r + 0.6, z1 + 0.6, z1 + r * 2.2, SPIRE, 10); obstacles.push([x, y, r + 0.3]); }
+function ringWall(R, n, hgt, gates, gateW, ofs) {
+  const pts = []; for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n + (ofs || 0); pts.push([R * Math.cos(a), R * Math.sin(a)]); }
+  const isGate = (x, y) => gates.some((g) => Math.hypot(x - g[0], y - g[1]) < gateW);
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]), ang = Math.atan2(b[1] - a[1], b[0] - a[0]), steps = Math.ceil(L / 3);
+    for (let k = 0; k < steps; k++) {
+      const t0 = k / steps, t1 = (k + 1) / steps, x = a[0] + (b[0] - a[0]) * (t0 + t1) / 2, y = a[1] + (b[1] - a[1]) * (t0 + t1) / 2;
+      if (isGate(x, y)) continue;
+      const g = Math.min(heightAt(x, y), terraceAt(x, y)), top = Math.max(terraceAt(x * 0.97, y * 0.97), terraceAt(x, y)) + hgt;
+      M('Walls').obox(x, y, ang, L / steps + 0.05, 3, g - 1, top, WALL_COL, WALL_TOP);
+      if (k % 2 === 0) M('Walls').obox(x + Math.cos(ang + Math.PI / 2) * 1.2, y + Math.sin(ang + Math.PI / 2) * 1.2, ang, 1.3, 0.6, top, top + 1.1, WALL_COL);   // 성가퀴
+      obstacles.push([x, y, 1.9]);
+    }
+    if (!isGate(a[0], a[1])) { const z0 = Math.min(heightAt(a[0], a[1]), terraceAt(a[0], a[1])) - 1, zt = Math.max(terraceAt(a[0] * 0.97, a[1] * 0.97), terraceAt(a[0], a[1])) + hgt + 4; tower(a[0], a[1], 3.4, z0, zt, i % 2 === 0); }
+  }
+  gates.forEach(([gx, gy]) => {   // 성문: 양쪽 큰 탑 + 위 다리 (지나갈 수 있게 높이 띄운다)
+    const ang = Math.atan2(gy, gx) + Math.PI / 2, ox = Math.cos(ang) * (gateW + 1), oy = Math.sin(ang) * (gateW + 1), zt = Math.max(terraceAt(gx * 0.97, gy * 0.97), terraceAt(gx, gy));
+    tower(gx + ox, gy + oy, 4.6, terraceAt(gx + ox, gy + oy) - 1, zt + hgt + 7, true); tower(gx - ox, gy - oy, 4.6, terraceAt(gx - ox, gy - oy) - 1, zt + hgt + 7, true);
+    M('Walls').obox(gx, gy, ang, gateW * 2 + 2, 4, zt + 6.5, zt + hgt + 2, WALL_COL, WALL_TOP);
+    M('Walls').obox(gx, gy, ang, gateW * 2, 0.4, zt + 6.0, zt + 6.5, 0x3a2a1c);   // 내린 쇠살문 끝
+  });
+}
+ringWall(R_CORE, 12, 7, [[0, -R_CORE]], 6, Math.PI / 12);
+ringWall(R_MID + 1, 20, 8, DIAG.map(([ux, uy]) => [ux * (R_MID + 1), uy * (R_MID + 1)]), 6.5, Math.PI / 20);
+ringWall(R_OUT, 28, 10, DIAG.map(([ux, uy]) => [ux * R_OUT, uy * R_OUT]), 7, Math.PI / 28);
+// ---- 대성당 (언덕 위, 정문이 남쪽)
+{
+  const z = Z_CORE, ST = 0x4f4d52, ST2 = 0x5d5a5e, RF = 0x2e333c, GL = 0xf0b860;
+  const C = (cx, cy, ang, len, wid, h, roofH) => { M('Cathedral').obox(cx, cy, ang, len, wid, z - 0.5, z + h, ST, ST2); if (roofH) M('Cathedral').roof(cx, cy, ang, len + 1, wid + 1, z + h, roofH, RF, ST); };
+  C(0, 4, Math.PI / 2, 44, 26, 11, 4);          // 옆 복도
+  C(0, 4, Math.PI / 2, 46, 15, 22, 9);          // 신랑 (가운데 높은 몸채)
+  C(0, 12, 0, 36, 12, 22, 9);                   // 가로 날개
+  M('Cathedral').cyl(0, 27, 8, z - 0.5, z + 20, ST, 14); M('Cathedral').cone(0, 27, 8.6, z + 20, z + 30, RF, 14);   // 뒤 둥근 끝
+  [-1, 1].forEach((sd) => {   // 앞 쌍탑 + 뾰족 지붕
+    M('Cathedral').obox(sd * 8.5, -20, 0, 8, 8, z - 0.5, z + 38, ST, ST2); M('Cathedral').cone(sd * 8.5, -20, 5.6, z + 38, z + 62, RF, 8);
+    for (let k = 0; k < 4; k++) M('Cathedral').cone(sd * 8.5 + (k & 1 ? 3.4 : -3.4), -20 + (k & 2 ? 3.4 : -3.4), 0.9, z + 38, z + 44, RF, 6);
+    obstacles.push([sd * 8.5, -20, 5.2]);
+  });
+  M('Cathedral').cone(0, 12, 4.5, z + 31, z + 58, RF, 8);   // 가운데 첨탑
+  M('Cathedral').obox(0, -24.3, 0, 7, 0.4, z + 12, z + 19, GL); M('Cathedral').obox(0, -24.3, 0, 3.4, 0.5, z, z + 7, 0x2a1d14);   // 장미창 빛, 정문
+  for (let k = -2; k <= 2; k++) [-1, 1].forEach((sd) => M('Cathedral').obox(sd * 13.2, 4 + k * 8, Math.PI / 2, 2.2, 0.4, z + 4, z + 9, GL));   // 옆 창
+  for (let k = -2; k <= 2; k++) obstacles.push([0, 4 + k * 9, 13.5]);
+  obstacles.push([0, 12, 18 * 0.5]); obstacles.push([-12, 12, 6]); obstacles.push([12, 12, 6]); obstacles.push([0, 27, 8.5]);
+}
+// ---- 집: 고리 줄을 따라 길을 보며 빽빽이
+const ROOFS = [0x343a44, 0x3d434d, 0x5a3c30, 0x4a3328, 0x2f343c], WALLS = [0xb8ab90, 0x9f927a, 0x8a7a62, 0xa69a86, 0x6f655a];
+function houseOk(x, y, rad) {
+  const r = Math.hypot(x, y);
+  if (r < R_CORE + 10 || Math.abs(r - (R_MID + 1)) < 8 + rad || r > R_OUT - 7 - rad) return false;
+  if (roadDist(x, y) < STREET_W + 2.2 + rad) return false;
+  if (riverDist(x, y) < BANK + 3 + rad) return false;
+  if (inPlaza(x, y, rad)) return false;
+  for (const [ux, uy] of DIAG) { const along = x * ux + y * uy, side = Math.abs(-x * uy + y * ux); if (side < 12 + rad && along > R_MID - 22 && along < R_MID + 26) return false; }
+  if (Math.abs(x) < 12 + rad && y < 0 && r < 100) return false;
+  return true;
+}
+function house(x, y, ang, len, wid, floors) {
+  const z = terraceAt(x, y), h = 3.2 * floors + 0.6, wc = WALLS[Math.floor(rnd() * WALLS.length)], rc = ROOFS[Math.floor(rnd() * ROOFS.length)];
+  M('Houses').obox(x, y, ang, len, wid, z - 0.6, z + h, wc);
+  if (floors > 1) M('Houses').obox(x, y, ang, len + 0.6, wid + 0.6, z + 3.2, z + 3.5, 0x4a3a2c);   // 층 사이 나무띠
+  M('Houses').roof(x, y, ang, len + 0.8, wid + 1, z + h, 2.2 + wid * 0.35, rc, wc);
+  if (rnd() < 0.35) M('Houses').obox(x + Math.cos(ang) * len * 0.3, y + Math.sin(ang) * len * 0.3, 0, 0.9, 0.9, z + h, z + h + 3.2, 0x4a4540);   // 굴뚝
+  const k = Math.max(0, len / 2 - wid / 2);
+  obstacles.push([x + Math.cos(ang) * k, y + Math.sin(ang) * k, wid / 2 + 0.4]); obstacles.push([x - Math.cos(ang) * k, y - Math.sin(ang) * k, wid / 2 + 0.4]); if (k > wid) obstacles.push([x, y, wid / 2 + 0.4]);
+}
+let houseCount = 0;
+[76, 88, 100, 128, 152, 164, 176, 188, 200].forEach((R) => {
+  let a = rnd() * 0.2;
+  while (a < 2 * Math.PI) {
+    const len = 7 + rnd() * 4, wid = 5.5 + rnd() * 1.5, rr = R + (rnd() - 0.5) * 3, x = rr * Math.cos(a), y = rr * Math.sin(a);
+    if (houseOk(x, y, len / 2)) { house(x, y, a + Math.PI / 2 + (rnd() - 0.5) * 0.25, len, wid, R < R_MID ? (rnd() < 0.6 ? 3 : 2) : (rnd() < 0.5 ? 2 : 1)); houseCount++; }
+    a += (len + 1.2 + rnd() * 2.5) / R;
+  }
 });
-// ---- 나무: 숲(침엽·활엽), 설원(눈 덮인 침엽), 평원·어촌 몇 그루
-function tree(x, y, kind) {
-  const z = heightAt(x, y); if (z < 0.2) return;
-  if (kind === 'snow') { M('Trees').cyl(x, y, 0.4, z, z + 2, 0x5a4030, 5); M('Trees').cone(x, y, 2.6, z + 1.5, z + 8, 0x2f5a3a, 6); M('Trees').cone(x, y, 1.6, z + 5, z + 8.4, 0xf4f8fa, 6); }
-  else if (kind === 'pine') { M('Trees').cyl(x, y, 0.4, z, z + 2, 0x5a4030, 5); M('Trees').cone(x, y, 2.8, z + 1.5, z + 9, 0x2e6b32, 6); }
-  else { M('Trees').cyl(x, y, 0.45, z, z + 3, 0x6a4a30, 5); M('Trees').ball(x, y, z + 5, 2.8, 0x4e8f3a); }
-  obstacles.push([x, y, 0.8]);
+// ---- 길가 횃불 (등불 기둥)
+for (const s of ROADS) {
+  const L = Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]); if (L < 20) continue;
+  const ang = Math.atan2(s[1][1] - s[0][1], s[1][0] - s[0][0]);
+  for (let t = 10; t < L; t += 28) { const x = s[0][0] + Math.cos(ang) * t - Math.sin(ang) * (STREET_W + 0.8), y = s[0][1] + Math.sin(ang) * t + Math.cos(ang) * (STREET_W + 0.8); if (riverDist(x, y) < BANK + 1 || Math.hypot(x, y) > R_OUT + 30) continue; const z = terraceAt(x, y); M('Props').cyl(x, y, 0.15, z, z + 3, 0x2b241e, 5); M('Props').obox(x, y, 0, 0.5, 0.5, z + 3, z + 3.6, 0xffa040); }
 }
-const zoneCenter = (c, r) => [c * 300 + 150 - H2, r * 300 + 150 - H2];
-function scatter(zone, n, fn) { let k = 0, guard = 0; while (k < n && guard++ < n * 20) { const x = -H2 + rnd() * S, y = -H2 + rnd() * S; if (zoneAt(x, y) === zone && Math.hypot(x, y) > R_MOAT + 20) { fn(x, y); k++; } } }
-scatter(0, 260, (x, y) => tree(x, y, rnd() < 0.5 ? 'pine' : 'leaf'));   // 사냥꾼 숲
-scatter(6, 90, (x, y) => tree(x, y, 'snow'));                            // 설원
-scatter(3, 40, (x, y) => tree(x, y, 'leaf'));                            // 늪
-scatter(8, 25, (x, y) => tree(x, y, 'leaf')); scatter(2, 30, (x, y) => tree(x, y, 'leaf'));
-// 협곡 바위, 광산 바위
-scatter(1, 70, (x, y) => { const z = heightAt(x, y), s = 2 + rnd() * 5; M('Landmarks').box(x - s, y - s * 0.6, z - 0.5, x + s, y + s * 0.6, z + s * (0.6 + rnd()), 0xb98f5a); obstacles.push([x, y, s]); });
-scatter(5, 40, (x, y) => { const z = heightAt(x, y), s = 1.5 + rnd() * 3; M('Landmarks').box(x - s, y - s, z - 0.5, x + s, y + s, z + s * 1.2, 0x6f6d68); obstacles.push([x, y, s * 1.3]); });
-// ---- 집: 파밍 구역 마을 (상자가 놓일 자리)
-function house(x, y, wall, roof, big) {
-  const z = heightAt(x, y), w = big ? 6 : 4, d = big ? 5 : 3.5, h = big ? 5 : 3.5;
-  M('Houses').box(x - w, y - d, z - 0.5, x + w, y + d, z + h, wall);
-  M('Houses').quad([x - w - 0.5, y - d - 0.5, z + h], [x + w + 0.5, y - d - 0.5, z + h], [x + w + 0.5, y, z + h + 3], [x - w - 0.5, y, z + h + 3], roof);
-  M('Houses').quad([x + w + 0.5, y + d + 0.5, z + h], [x - w - 0.5, y + d + 0.5, z + h], [x - w - 0.5, y, z + h + 3], [x + w + 0.5, y, z + h + 3], roof);
-  M('Houses').tri([x - w, y - d, z + h], [x - w, y, z + h + 3], [x - w, y + d, z + h], wall); M('Houses').tri([x + w, y + d, z + h], [x + w, y, z + h + 3], [x + w, y - d, z + h], wall);
-  obstacles.push([x, y, Math.hypot(w, d)]);
-}
-function village(zone, n, wall, roof) { const [cx, cy] = zoneCenter(ZONES[zone][1], ZONES[zone][2]); for (let i = 0; i < n; i++) { const a = rnd() * Math.PI * 2, r = 25 + rnd() * 70; house(cx + r * Math.cos(a), cy + r * Math.sin(a), wall, roof, rnd() < 0.3); } }
-village(6, 7, 0xdcd3c4, 0x8fa3b0);   // 설원 마을 (회청색 지붕)
-village(8, 5, 0xe8dcc0, 0xb0533a);   // 수도원 평원
-village(2, 7, 0xd9c9a8, 0x4f6f8f);   // 강변 어촌
-village(0, 4, 0x9a7a55, 0x5a4a35);   // 사냥꾼 오두막
-// ---- 랜드마크
+// 광장: 우물
+PLAZAS.forEach(([x, y]) => { const z = terraceAt(x, y); M('Props').cyl(x, y, 2.2, z - 0.2, z + 0.9, 0x6a655c, 12); M('Props').cyl(x, y, 1.6, z + 0.9, z + 0.95, 0x2f5566, 12); obstacles.push([x, y, 2.4]); });
+// ---- 성 밖: 침엽수 숲, 바위
+function pine(x, y) { const z = heightAt(x, y); M('Trees').cyl(x, y, 0.35, z, z + 2, 0x4a3426, 5); M('Trees').cone(x, y, 2.4, z + 1.4, z + 7.5, 0x2c4a30, 6); M('Trees').cone(x, y, 1.7, z + 4.5, z + 9.5, 0x2f5233, 6); obstacles.push([x, y, 0.7]); }
 {
-  const [mx, my] = zoneCenter(2, 2);   // 수도원 종탑
-  M('Landmarks').box(mx - 4, my - 4, heightAt(mx, my) - 0.5, mx + 4, my + 4, heightAt(mx, my) + 22, 0xe0d6c0); M('Landmarks').cone(mx, my, 6, heightAt(mx, my) + 22, heightAt(mx, my) + 30, 0xb0533a, 4); obstacles.push([mx, my, 6]);
-  const gx = 290, gy = -20;            // 광산 입구 (동쪽 구역): 바위 문
-  const gz = heightAt(gx, gy); M('Landmarks').box(gx - 8, gy - 2, gz - 0.5, gx - 5, gy + 2, gz + 7, 0x4a4844); M('Landmarks').box(gx + 5, gy - 2, gz - 0.5, gx + 8, gy + 2, gz + 7, 0x4a4844); M('Landmarks').box(gx - 8, gy - 2, gz + 7, gx + 8, gy + 2, gz + 9, 0x4a4844);
-  // 보스 자리 표시: 강한 보스(화산·협곡) 큰 돌기둥, 쉬운 보스(늪·광산) 작은 돌기둥
-  [[0, 250, 14, 0x7b241c], [0, -250, 14, 0x7b241c], [-290, 20, 8, 0xd35400], [290, -20 + 40, 8, 0xd35400]].forEach(([x, y, h, c]) => { const z = heightAt(x, y); M('Landmarks').cyl(x, y, 2.5, z - 0.5, z + h, c, 8); obstacles.push([x, y, 3]); });
+  const placed = [], okSpot = (x, y, gap) => placed.every((p) => Math.hypot(p[0] - x, p[1] - y) > gap);
+  for (let g = 0; g < 26; g++) {
+    const a = rnd() * Math.PI * 2, r = R_OUT + 22 + rnd() * 40, gx = Math.max(-280, Math.min(280, r * Math.cos(a) * 1.15)), gy = Math.max(-280, Math.min(280, r * Math.sin(a) * 1.15));
+    for (let k = 0; k < 14; k++) {
+      const x = gx + (rnd() - 0.5) * 34, y = gy + (rnd() - 0.5) * 34;
+      if (Math.hypot(x, y) < R_OUT + 12 || roadDist(x, y) < 8 || riverDist(x, y) < BANK + 4 || Math.abs(x) > 292 || Math.abs(y) > 292) continue;
+      if (STARTS.some((s) => Math.hypot(s[1] - x, s[2] - y) < 22) || !okSpot(x, y, 4.5)) continue;
+      placed.push([x, y]); pine(x, y);
+    }
+  }
+  for (let k = 0; k < 70; k++) {   // 가장자리 바위
+    const a = rnd() * Math.PI * 2, x = Math.max(-292, Math.min(292, 330 * Math.cos(a))), y = Math.max(-292, Math.min(292, 330 * Math.sin(a))), z = heightAt(x, y), s = 3 + rnd() * 6;
+    M('Rocks').obox(x, y, rnd() * 3, s * 2.4, s * 1.8, z - 5, z + s * (0.4 + 0.6 * rnd()), 0x55524c, 0x605c55);
+  }
 }
-// ---- 출발 지점 4곳: 깃대
-const STARTS = [['A', -410, -410, 0xc0392b], ['B', 410, -410, 0x2e86c1], ['C', 410, 410, 0xf1c40f], ['D', -410, 410, 0x8e44ad]];
-STARTS.forEach(([n, x, y, c]) => { const z = heightAt(x, y); M('Starts').cyl(x, y, 0.3, z, z + 10, 0xdddddd, 6); M('Starts').box(x + 0.3, y - 0.1, z + 7, x + 5, y + 0.1, z + 10, c); M('Starts').cyl(x, y, 6, z - 0.4, z + 0.1, c, 16); obstacles.push([x, y, 0.3]); });
+// ---- 출발 야영지 4곳: 깃대, 천막
+STARTS.forEach(([n, x, y, c]) => {
+  const z = heightAt(x, y); M('Starts').cyl(x, y, 0.3, z, z + 10, 0xdddddd, 6); M('Starts').obox(x + 2.6, y, 0, 4.6, 0.2, z + 7, z + 10, c); M('Starts').cyl(x, y, 6, z - 0.4, z + 0.1, c, 16); obstacles.push([x, y, 0.4]);
+  const gx = -Math.sign(x), gy = -Math.sign(y);
+  [[9, 0], [0, 9], [7, 7]].forEach(([dx, dy]) => { const sx = x - gx * dx + gx * 0 + (dx ? 0 : 0), sy = y - gy * dy; M('Starts').roof(sx, sy, Math.atan2(-y, -x), 4, 3.4, heightAt(sx, sy), 2.4, shade(c, 0.7), c); obstacles.push([sx, sy, 2]); });
+});
+const ZONE_OUT = [['대성당_언덕', 0, 0], ['가운데_시가지', 0, -95], ['바깥_시가지', 0, -190], ['성_밖', 0, -265]];
 
 // ---------------------------------------------------------------- 파일로 쓴다
 function writeGlb(file, nodeMap) {
@@ -248,7 +344,7 @@ function writeGlb(file, nodeMap) {
 }
 const names = writeGlb(path.join(outDir, 'game2_map.glb'), nodes);
 {
-  const GC = 5, n = S / GC + 1;
+  const GC = 2, n = S / GC + 1;
   let t = '# 땅 높이 표 (엔진 좌표, Z-up, m). tools/make_game2_map.js 가 만든다. 맵 ' + SIZE + ' x ' + SIZE + ' m, 가운데(성터)가 원점. 0 보다 낮은 곳은 물(걸을 수 없음)\n';
   t += 'size ' + n + ' ' + n + '\norigin ' + (-H2 * K) + ' ' + (-H2 * K) + '\ncell ' + (GC * K) + '\n';
   for (let r = 0; r < n; r++) { const row = []; for (let c = 0; c < n; c++) row.push(heightAt(-H2 + c * GC, -H2 + r * GC).toFixed(2)); t += row.join(' ') + '\n'; }
@@ -256,9 +352,9 @@ const names = writeGlb(path.join(outDir, 'game2_map.glb'), nodes);
 }
 fs.writeFileSync(path.join(outDir, 'obstacles.txt'), '# 원 장애물: x y 반지름 (엔진 좌표, m). tools/make_game2_map.js 가 만든다\n' + obstacles.map((o) => o.map((v) => (v * K).toFixed(2)).join(' ')).join('\n') + '\n');
 {
-  let t = '# 맵 ' + SIZE + ' m\n# 구역: 번호 이름 열 행 가운데x 가운데y (3x3, 구역 하나 약 ' + Math.round(SIZE / 3) + ' m, 경계는 구불구불). 출발: start 이름 x y\n';
-  ZONES.forEach((z, i) => { const [cx, cy] = zoneCenter(z[1], z[2]); t += 'zone ' + i + ' ' + z[0].replace(/ /g, '_') + ' ' + z[1] + ' ' + z[2] + ' ' + +(cx * K).toFixed(2) + ' ' + +(cy * K).toFixed(2) + '\n'; });
+  let t = '# 맵 ' + SIZE + ' m 성곽 도시\n# 구역: 번호 이름 열 행 가운데x 가운데y (층별, 열·행은 0). 출발: start 이름 x y\n';
+  ZONE_OUT.forEach(([nm, cx, cy], i) => { t += 'zone ' + i + ' ' + nm + ' 0 0 ' + +(cx * K).toFixed(2) + ' ' + +(cy * K).toFixed(2) + '\n'; });
   STARTS.forEach(([n, x, y]) => { t += 'start ' + n + ' ' + +(x * K).toFixed(2) + ' ' + +(y * K).toFixed(2) + '\n'; });
   fs.writeFileSync(path.join(outDir, 'zones.txt'), t);
 }
-console.log('만든 것: game2_map.glb(' + names.join(',') + '), ground.txt, obstacles.txt(' + obstacles.length + '), zones.txt');
+console.log('만든 것: game2_map.glb(' + names.join(',') + '), ground.txt, obstacles.txt(' + obstacles.length + '), zones.txt, 집 ' + houseCount);

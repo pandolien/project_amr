@@ -9,17 +9,20 @@ node tools/make_game2_map.js                       # Data/Object/game2/ 아래�
 
 | 파일 | 내용 |
 |---|---|
-| `Data/Object/game2/game2_map.glb` | 지도 모델 (노드: Terrain, Water, Castle, Bridges, Trees, Houses, Landmarks, Starts) |
-| `Data/Object/game2/ground.txt` | 땅 높이 표 (5 m 칸). 0 보다 낮은 곳은 물(해자, 강, 늪 웅덩이) |
-| `Data/Object/game2/obstacles.txt` | 나무·집·바위·탑 같은 원 장애물 (x y 반지름) |
-| `Data/Object/game2/zones.txt` | 9구역 이름·가운데, 출발 지점 4곳 |
+| `Data/Object/game2/game2_map.glb` | 지도 모델 (노드: Terrain, Water, Bridges, Walls, Cathedral, Houses, Props, Trees, Rocks, Starts) |
+| `Data/Object/game2/ground.txt` | 땅 높이 표 (2 m 칸). 0.65 m 보다 낮은 곳(강 협곡)은 못 걷는다 |
+| `Data/Object/game2/obstacles.txt` | 성벽·탑·집·나무·대성당 같은 원 장애물 (x y 반지름) |
+| `Data/Object/game2/zones.txt` | 층 이름, 출발 지점 4곳 |
 
-- 크기 600 × 600 m (2026-12-16 900 m 에서 줄임: 걷기·뛰기로 너무 넓었다. 스크립트는 기획 좌표 900 m 로 그리고 가로·세로만 2/3 배로 내보낸다, `GAME2_MAP_SIZE=900 node tools/make_game2_map.js` 면 원래 크기), 가운데(성터)가 원점, 엔진 좌표(Z-up, m). 구역 하나 약 200 m, 출발 지점 (±273, ±273), 경계는 구불구불하고 높이는 부드럽게 이어진다.
-- 구역: 모서리 = 출발 + 파밍(사냥꾼 숲, 강변 어촌, 수도원 평원, 설원 마을), 위·아래 가운데 = 강한 보스(불의 화산, 모래 협곡), 좌·우 가운데 = 쉬운 보스 + 잡몹(안개 늪, 버려진 광산), 한가운데 = 잿빛 성터(해자 + 다리 4곳).
-- 아직 없는 것: 구역 기믹(용암 분출, 모래폭풍, 안개, 발자국, 갱도), 상자·보스·잡몹 배치, 서버 연결. 이름은 모두 임시.
+- 2026-12-16 다시 그림: 맵 전체가 하나의 성곽 도시 (사용자 참고 그림: 겹겹 성벽, 언덕 위 대성당, 강 협곡과 다리). 600 × 600 m, 가운데(대성당)가 원점, 엔진 좌표(Z-up, m). 예전 3x3 아홉 구역 맵은 버림.
+- 층: 대성당 언덕(반지름 55, 높이 20, 성문 남쪽 1곳 + 오르막) → 가운데 시가지(~141, 높이 9) → 바깥 시가지(~238, 높이 2) → 성 밖 들판·숲, 가장자리는 절벽. 가운데·바깥 성벽 성문은 대각선 4곳.
+- 길: 대각선 큰길 4개 + 고리 길 3개(반지름 66, 118, 218) + 남쪽 오르막. 큰길과 고리 길이 만나는 곳은 우물 광장. 강 협곡(깊이 9 m)은 서쪽·남쪽 바깥 시가지를 휘감고, 길이 건너는 곳마다 다리.
+- 출발: 네 모서리 밖 야영지 (±262, ±262). 출발 → 대성당 앞까지 길 따라 약 480 m (달리기 5 m/s 로 약 1분 40초).
+- 크기 바꾸기: `GAME2_MAP_SIZE=500 node tools/make_game2_map.js` (가로·세로만 배율).
+- 아직 없는 것: 상자·보스·잡몹 배치, 집 안. 게임 창 왼쪽 아래 구역 이름은 아직 예전 아홉 구역 이름이 나온다.
 
 ![전체](map3d_overview.png)
-![성터](map3d_castle.png)
+![대성당](map3d_castle.png)
 
 ## 캐릭터
 
