@@ -957,6 +957,39 @@ function assassinClips(S) {
     lpole: [[0, [-1, -0.3, -0.5]], [0.12, [-0.6, -0.4, -0.2]], [0.22, [-0.6, -0.2, -1]]] });
   return c;
 }
+// 방패(왼 아래팔 바깥, 가운데 [-0.08,0,-0.13], 바깥면 -x)를 가슴 기준 aim 자리에 세워 앞을 보게 하는 팔 각도 (좌표 하강으로 찾음)
+//   (팔꿈치는 접히기만 하므로 방패면을 앞으로 돌리려면 아래팔 비틀기(LFore z)가 필요하다)
+//   aim: 왼어깨 기준 [안쪽, 앞, 위] (m)
+function shieldGuard(S, aim) {
+  const foreTw = (v) => qToEuler(qMul(qAxis([1, 0, 0], v[3] * D2R), qAxis([0, 0, 1], v[4] * D2R)));   // 접고 나서 아래팔 축으로 비틀기
+  const C = [-0.08, 0, -0.13], N = [-1, 0, 0];
+  const cost = (v, dbg) => {
+    const P = fullPose(S, { LArm: [v[0], v[1], v[2]], LFore: foreTw(v), LHand: [0, 0, 0] });
+    const W = worldPoses(localPoses(P, false), J), ci = tInv(W.chest);
+    const loc = (T, p) => { const w = add(T.t, qRot(T.q, p)); return add(ci.t, qRot(ci.q, w)); };
+    const sh = loc(W.LArm, [0, 0, 0]), el = loc(W.LFore, [0, 0, 0]), c = loc(W.LFore, C);
+    const n = qRot(qMul(ci.q, W.LFore.q), N);
+    const tgt = [sh[0] + aim[0], sh[1] + aim[1], sh[2] + aim[2]];
+    const e = sub(c, tgt);
+    if (dbg) console.error(' c', c.map((x) => x.toFixed(2)).join(','), 'tgt', tgt.map((x) => x.toFixed(2)).join(','), 'n', n.map((x) => x.toFixed(2)).join(','), 'el', el.map((x) => x.toFixed(2)).join(','));
+    return dot(e, e) * 60 + (1 - n[1]) * 4 + Math.max(0, el[2] - c[2] - 0.03) * 20 + Math.max(0, 0.12 - (el[1] - sh[1])) * 10;
+  };
+  let v = null, best = 1e9;
+  for (const a of [0, 40, 80]) for (const b of [-40, 0, 40]) for (const c0 of [-120, -60, 0, 60]) for (const f of [60, 100]) for (const tw of [-90, 0, 90]) {
+    const w = [a, b, c0, f, tw], cw = cost(w); if (cw < best) { best = cw; v = w; }
+  }
+  for (let step = 16; step > 0.2; step /= 2)
+    for (let it = 0; it < 40; it++) {
+      let moved = false;
+      for (let k = 0; k < 5; k++) for (const d of [step, -step]) {
+        const w = v.slice(); w[k] += d; const c = cost(w);
+        if (c < best) { best = c; v = w; moved = true; }
+      }
+      if (!moved) break;
+    }
+  if (process.env.BLK_LOG) console.error('shieldGuard', v.map((x) => x.toFixed(1)).join(' '), 'cost', best.toFixed(4)), cost(v, true);
+  return { LArm: [v[0], v[1], v[2]], LFore: foreTw(v), LHand: [0, 0, 0] };
+}
 function spearmanClips(S) {
   const c = locomotion(S, [0.9, 0.6]);
   // 창(오른손, 손 +y 쪽으로 2 m)과 방패(왼 아래팔). 왼발이 앞, 오른발이 뒤인 자세에서 시작한다
@@ -1020,8 +1053,9 @@ function spearmanClips(S) {
     lhand: [[0, SHIELD], [0.3, [-0.1, 0.45, 1.3]], [0.45, [-0.3, -0.05, 1.1]], [0.8, SHIELD]], lpole: [[0, LPOLE]] });
   //   방패 막기 (C, 2 초): 왼팔을 들어 방패를 가슴 앞에 세운다. 팔 층이라 걸으면서 막는다
   //   (방패가 왼 아래팔 바깥에 붙어 있어 자세 값으로 직접 잡는다: 위팔을 앞으로 들고 아래팔을 세워 방패면이 앞을 보게)
-  const blk = { LArm: [70, -28, 0], LFore: [78, 0, 0], LHand: [0, 0, 0] };
-  c.HoldL_Block = { len: 2.0, loop: true, interp: 'spline', keys: [[0, blk], [1.0, { ...blk, LArm: [72, -28, 0] }], [2.0, blk]] };
+  //   방패 막기 자세는 풀어서 찾는다: 방패 가운데가 왼가슴 앞 (가슴 기준), 방패면이 앞을 보고, 팔꿈치는 방패보다 아래
+  const blk = shieldGuard(S, process.env.BLK_T ? JSON.parse(process.env.BLK_T) : [0.12, 0.38, 0.02]);
+  c.HoldL_Block = { len: 2.0, loop: true, interp: 'spline', keys: [[0, blk], [1.0, { ...blk, LArm: [blk.LArm[0] + 2, blk.LArm[1], blk.LArm[2]] }], [2.0, blk]] };
   // ---- 양손잡기 (G 키): 오른손은 창대 뒤쪽을 허리에, 왼손은 0.45 m 앞을 쥔다. 방패는 왼 아래팔에 그대로
   //   서기·걷기·뛰기는 팔 층(Hold2_Spear2H)으로 두 팔만 이 자세로 덮고, 공격은 따로 만든 _2H 동작을 쓴다
   const G2 = [0.12, 0.0, 1.02], D2 = [-0.32, 1, 0.16], TH = 0.45, LP2 = [-0.5, -0.5, -1];
