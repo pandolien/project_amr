@@ -88,6 +88,26 @@ const SPECIES = {
     gait: { walkV: 1.8, walkT: 0.95, runV: 9, runT: 0.55, lift: 0.15, runLift: 0.3 },
     extra: ['Howl'],
   },
+  warboar: {
+    note: '강철 전투 멧돼지 (사용자가 준 Gemini 디자인, 어깨 1.2 m, 갑옷·엄니·룬)',
+    joints: [
+      ['hips', null, [0, -0.76, 1.06], [0, -0.22, 1.1], 0.5],
+      ['spine', 'hips', [0, -0.22, 1.1], [0, 0.42, 1.18], 0.6],
+      ['chest', 'spine', [0, 0.42, 1.18], [0, 0.6, 1.2], 0.65],
+      ['neck', 'chest', [0, 0.6, 1.2], [0, 0.98, 1.14], 0.42],
+      ['head', 'neck', [0, 0.98, 1.14], [0, 1.86, 1.1], 0.22],
+      ['jaw', 'head', [0, 1.22, 0.96], [0, 1.8, 0.94], 0.18],
+      ['tail1', 'hips', [0, -1.24, 1.16], [0, -1.42, 1.28], 0.08],
+      ['tail2', 'tail1', [0, -1.42, 1.28], [0, -1.64, 1.1], 0.1],
+      ['FLup', 'chest', [0.42, 0.56, 0.96], [0.42, 0.48, 0.58], 0.2], ['FLlow', 'FLup', [0.42, 0.48, 0.58], [0.42, 0.56, 0.2], 0.16], ['FLfoot', 'FLlow', [0.42, 0.56, 0.2], [0.42, 0.62, 0], 0.11],
+      ['FRup', 'chest', [-0.42, 0.56, 0.96], [-0.42, 0.48, 0.58], 0.2], ['FRlow', 'FRup', [-0.42, 0.48, 0.58], [-0.42, 0.56, 0.2], 0.16], ['FRfoot', 'FRlow', [-0.42, 0.56, 0.2], [-0.42, 0.62, 0], 0.11],
+      ['HLup', 'hips', [0.4, -0.78, 0.98], [0.4, -0.62, 0.62], 0.22], ['HLlow', 'HLup', [0.4, -0.62, 0.62], [0.4, -0.86, 0.3], 0.16], ['HLfoot', 'HLlow', [0.4, -0.86, 0.3], [0.4, -0.78, 0], 0.11],
+      ['HRup', 'hips', [-0.4, -0.78, 0.98], [-0.4, -0.62, 0.62], 0.22], ['HRlow', 'HRup', [-0.4, -0.62, 0.62], [-0.4, -0.86, 0.3], 0.16], ['HRfoot', 'HRlow', [-0.4, -0.86, 0.3], [-0.4, -0.78, 0], 0.11],
+    ],
+    only: { jaw: (c) => c[2] < 1.05 && c[1] > 1.15 && Math.abs(c[0]) < 0.25, FLup: (c) => c[2] < 0.95, FRup: (c) => c[2] < 0.95, HLup: (c) => c[2] < 0.95, HRup: (c) => c[2] < 0.95 },
+    gait: { walkV: 1.4, walkT: 0.9, runV: 9, runT: 0.5, lift: 0.12, runLift: 0.25 },
+    extra: ['Charge', 'Roar'],
+  },
   boar: {
     note: '전쟁 멧돼지 (어깨 1.2 m, 돌진형)',
     joints: [
@@ -256,6 +276,33 @@ function gaitPose(sp, t, T, V, duty, offs, h, run) {
     },
   };
 }
+
+// Gemini 식 걸음 (사용자가 더 예쁘다고 함, 2026-12-17): 발 IK 없이 어깨·팔꿈치·손목(엉덩이·무릎·뒤꿈치) 각을 sin 으로 돌린다.
+// 각 부호는 우리 축(+x 회전 = 다리가 앞으로) 기준. phase φ = 2π t/T.
+function legFK(front, run, phi) {
+  const c = Math.cos(phi), lift = Math.max(0, -Math.sin(phi)), push = Math.max(0, Math.sin(phi));
+  if (front) return run ? [0.58 * c, -(0.85 * lift - 0.1 * push), -0.55 * lift] : [0.34 * c, -0.65 * lift, -0.35 * lift];
+  return run ? [0.56 * c, -(0.65 * lift - 0.2 * push), 0.55 * lift - 0.25 * push] : [0.32 * c, -0.48 * lift, 0.45 * lift];
+}
+function fkGait(sp, t, T, run) {
+  const ph = 2 * Math.PI * t / T, P = Math.PI, rot = {};
+  const ang = run ? { FR: [1, ph], FL: [1, ph + 0.55], HR: [0, ph + P], HL: [0, ph + P + 0.5] }
+                  : { FR: [1, ph + P * 0.5], FL: [1, ph + P * 1.5], HR: [0, ph], HL: [0, ph + P] };
+  for (const L in ang) { const a = legFK(ang[L][0], run, ang[L][1]); rot[L + 'up'] = [a[0], 0, 0]; rot[L + 'low'] = [a[1], 0, 0]; rot[L + 'foot'] = [a[2], 0, 0]; }
+  const H = J0(sp, 'hips')[2], k = H / 1.0;   // 위아래 흔들림은 몸 크기에 맞춘다 (Gemini 멧돼지 = 1 m)
+  const bounce = run ? (0.06 + 0.08 * Math.sin(ph)) * k : 0.025 * Math.sin(2 * ph) * k;
+  const pitch = run ? -0.12 * Math.cos(ph) : -0.025 * Math.sin(2 * ph);
+  const roll = run ? 0 : 0.045 * Math.sin(ph);
+  // 몸 가운데(골반과 가슴 사이)를 축으로 기울인다
+  const hp = J0(sp, 'hips'), ce = lerp3(hp, J0(sp, 'chest'), 0.5), q = qMul(qAxis([1, 0, 0], pitch), qAxis([0, 1, 0], roll));
+  const d = sub(hp, ce), off = sub(add(ce, qRot(q, d)), hp);
+  rot.head = [run ? -(0.26 + 0.6 * pitch) : -0.05 * Math.sin(2 * ph), 0, 0];
+  rot.neck = [run ? -0.05 : 0, 0, run ? 0 : 0.04 * Math.sin(ph)];
+  rot.jaw = [run ? -0.14 : -0.04, 0, 0];
+  rot.tail1 = [run ? 0.35 : 0.05, 0, run ? 0.08 * Math.sin(ph) : 0.25 * Math.sin(ph)];
+  rot.tail2 = [run ? 0.15 : 0.05, 0, 0.15 * Math.sin(ph - 0.6)];
+  return { root: add(off, [0, 0, bounce]), rootQ: q, rot };
+}
 const OFF_WALK = { HL: 0, FL: 0.25, HR: 0.5, FR: 0.75 };   // 옆걸음 순서 (뒷다리 -> 같은 쪽 앞다리)
 const OFF_RUN = { HL: 0, HR: 0.1, FL: 0.45, FR: 0.55 };    // 뛰는 짐승의 달리기 (뒷다리 둘이 차고 앞다리 둘이 받음)
 const still = () => ({ FL: { at: [0, 0, 0] }, FR: { at: [0, 0, 0] }, HL: { at: [0, 0, 0] }, HR: { at: [0, 0, 0] } });
@@ -263,13 +310,16 @@ const ramp = (t, a, b) => smooth((t - a) / (b - a));
 const bell = (t, a, m, b) => (t < m ? ramp(t, a, m) : 1 - ramp(t, m, b));
 
 function clipsOf(name, sp) {
-  const G = sp.gait, C = {};
+  const H = J0(sp, 'hips')[2], G = Object.assign({}, sp.gait);
+  G.walkT = 2 * Math.PI / 5 * Math.sqrt(H / 1.0); G.runT = 2 * Math.PI / 12 * Math.sqrt(H / 1.0);
+  G.walkV = 4 * H * Math.sin(0.34) / G.walkT; G.runV = 4 * H * Math.sin(0.58) / G.runT;
+  const C = {};
   C.Idle = { len: 3.2, loop: true, f: (t) => {
     const b = wave(t, 1.6), look = Math.sin(2 * Math.PI * t / 3.2);
     return { root: [0, 0, -0.005 + 0.004 * b], feet: still(), rot: { chest: [0.01 * b, 0, 0], neck: [0.03 * b, 0, 0.15 * look], head: [0, 0.05 * look, 0.12 * look], jaw: [-0.05 - 0.04 * (b + 1) / 2, 0, 0], tail1: [0.05, 0, 0.12 * wave(t, 1.6, 0.2)], tail2: [0.05, 0, 0.18 * wave(t, 1.6, 0.05)] } };
   } };
-  C.Walk = { len: G.walkT, loop: true, f: (t) => gaitPose(sp, t, G.walkT, G.walkV, 0.66, OFF_WALK, G.lift, false) };
-  C.Run = { len: G.runT, loop: true, f: (t) => gaitPose(sp, t, G.runT, G.runV, 0.32, OFF_RUN, G.runLift, true) };
+  C.Walk = { len: G.walkT, loop: true, f: (t) => fkGait(sp, t, G.walkT, false) };
+  C.Run = { len: G.runT, loop: true, f: (t) => fkGait(sp, t, G.runT, true) };
   // 물기/들이받기: 웅크렸다(0~0.3) 앞으로 뻗으며 물고(0.3~0.5) 돌아온다
   C.Attack = { len: 0.9, f: (t) => {
     const c = bell(t, 0, 0.28, 0.42), l = bell(t, 0.26, 0.42, 0.75), open = bell(t, 0.22, 0.36, 0.46);
@@ -296,8 +346,8 @@ function clipsOf(name, sp) {
     return { root: [0, 0.03 * s, -0.2 * s], feet, rot: { hips: [0.35 * s, 0, 0], spine: [0.15 * s, 0, 0], chest: [0.1 * s, 0, 0], neck: [0.45 * up, 0, 0], head: [0.35 * up, 0, 0.03 * wave(t, 0.5)], jaw: [-0.35 * open, 0, 0], tail1: [-0.2 * s, 0, 0], tail2: [-0.2 * s, 0, 0] } };
   } };
   if (sp.extra.includes('Charge')) C.Charge = { len: 1.2, f: (t) => {   // 돌진 자세: 머리를 낮추고 달리다 0.8 초에 엄니로 위로 쳐올림
-    const p = gaitPose(sp, t % G.runT, G.runT, G.runV, 0.32, OFF_RUN, G.runLift, true), gore = bell(t, 0.75, 0.88, 1.15);
-    p.rot.neck = [-0.25 + 0.45 * gore, 0, 0.2 * gore]; p.rot.head = [-0.15 + 0.35 * gore, 0.15 * gore, 0]; p.rot.chest[0] += 0.12 * gore; p.root[2] -= 0.04;
+    const p = fkGait(sp, t % G.runT, G.runT, true), gore = bell(t, 0.75, 0.88, 1.15);
+    p.rot.neck = [-0.25 + 0.45 * gore, 0, 0.2 * gore]; p.rot.head = [-0.15 + 0.35 * gore, 0.15 * gore, 0]; p.rot.chest = [0.12 * gore, 0, 0]; p.root[2] -= 0.04;
     return p;
   } };
   if (sp.extra.includes('RearSwipe')) C.RearSwipe = { len: 1.6, f: (t) => {   // 뒷발로 일어서서 앞발로 내려치기
@@ -309,7 +359,11 @@ function clipsOf(name, sp) {
         FLup: [0.9 * up - 1.6 * sw * up, 0.2 * up, -0.3 * up], FLlow: [-0.8 * up + 0.6 * sw * up, 0, 0], FLfoot: [-0.4 * up, 0, 0],
         FRup: [0.6 * up, -0.15 * up, 0.2 * up], FRlow: [-1.0 * up, 0, 0], FRfoot: [-0.6 * up, 0, 0], tail1: [-0.3 * up, 0, 0] } };
   } };
-  if (sp.extra.includes('Roar')) C.Roar = { len: 2.0, f: (t) => {   // 포효 (늑대를 부름): 앞으로 머리를 내밀고 입을 크게
+  if (sp.extra.includes('Roar') && name === 'warboar') C.Roar = { len: 2.2, f: (t) => {   // Gemini 포효: 고개를 쳐들고 엄니로 좌우를 들이받듯 흔든다
+    const p = t / 2.2, c = Math.sin(p * Math.PI), b = 0.014 * Math.sin(t * 2.4);
+    return { root: [0, 0, b], feet: still(), rot: { head: [0.45 * c, 0, Math.sin(p * Math.PI * 3) * 0.28 * c], jaw: [-0.04 - 0.42 * c, 0, 0], tail1: [0.2 * c, 0, 0] } };
+  } };
+  else if (sp.extra.includes('Roar')) C.Roar = { len: 2.0, f: (t) => {   // 포효 (늑대를 부름): 앞으로 머리를 내밀고 입을 크게
     const s = bell(t, 0, 0.4, 1.8), shake = 0.06 * Math.sin(2 * Math.PI * t * 6) * bell(t, 0.4, 0.7, 1.6);
     return { root: [0, 0.05 * s, -0.05 * s], feet: still(), rot: { chest: [-0.08 * s, shake, 0], neck: [-0.15 * s, 0, shake], head: [0.2 * s, shake, 0], jaw: [-0.6 * s, 0, 0] } };
   } };

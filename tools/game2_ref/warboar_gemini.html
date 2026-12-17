@@ -1,0 +1,71 @@
+<!DOCTYPE html><html><body>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/exporters/GLTFExporter.js"></script>
+<script>
+// 사용자가 보낸 Gemini "강철 전투 멧돼지" 페이지의 멧돼지 몸 + 갑옷 부분만 (배경·조명·입자·동작 빼고, 서 있는 자세)
+const S=(c,r,m)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m,flatShading:true});
+const furDarkMat=S(0x2b201c,.9,.04),furBodyMat=S(0x46342c,.88,.05),furManeMat=S(0x1e1614,.92,.03),snoutMat=S(0x5c3e3b,.72,.05),hoofMat=S(0x151314,.55,.12),
+tuskMat=S(0xf5ecd7,.28,.08),steelMat=S(0x5a6270,.3,.85),darkIronMat=S(0x2a2f38,.38,.82),bronzeGoldMat=S(0xd49b38,.28,.88),leatherMat=S(0x3b1f12,.85,.05),
+runeMat=S(0xff5511,.2,0),eyeMat=S(0xffaa00,.1,0);
+function createSegment(p1,p2,r1,r2,mat,seg=7){const dir=new THREE.Vector3().subVectors(p2,p1);const len=dir.length();const m=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,len,seg),mat);
+ m.position.copy(p1).add(p2).multiplyScalar(0.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.clone().normalize());return m;}
+const V=(x,y,z)=>new THREE.Vector3(x,y,z),O=V(0,0,0);
+const boarGroup=new THREE.Group();const torsoGroup=new THREE.Group();boarGroup.add(torsoGroup);const armorGroup=new THREE.Group();torsoGroup.add(armorGroup);
+let m;
+m=new THREE.Mesh(new THREE.DodecahedronGeometry(0.74,1),furBodyMat);m.scale.set(0.92,0.96,1.05);m.position.set(0,1.18,0.42);torsoGroup.add(m);
+m=new THREE.Mesh(new THREE.DodecahedronGeometry(0.68,1),furDarkMat);m.scale.set(0.90,0.90,1.14);m.position.set(0,1.10,-0.22);torsoGroup.add(m);
+m=new THREE.Mesh(new THREE.DodecahedronGeometry(0.58,1),furDarkMat);m.scale.set(0.88,0.88,0.95);m.position.set(0,1.06,-0.76);torsoGroup.add(m);
+torsoGroup.add(createSegment(V(0,1.22,0.55),V(0,1.14,1.02),0.56,0.46,furBodyMat,8));
+for(let i=0;i<8;i++){const b=new THREE.Mesh(new THREE.ConeGeometry(0.14,0.45,4),furManeMat);b.position.set(0,1.78-i*0.045,0.68-i*0.22);b.rotation.x=-0.55;torsoGroup.add(b);}
+const headGroup=new THREE.Group();headGroup.position.set(0,1.14,0.98);torsoGroup.add(headGroup);
+m=new THREE.Mesh(new THREE.DodecahedronGeometry(0.46,1),furBodyMat);m.scale.set(1.06,0.92,1.08);m.position.set(0,0.05,0.14);headGroup.add(m);
+for(let i=0;i<3;i++){const b=new THREE.Mesh(new THREE.ConeGeometry(0.11,0.34,4),furManeMat);b.position.set(0,0.42-i*0.03,0.02+i*0.15);b.rotation.x=-0.25;headGroup.add(b);}
+[-1,1].forEach(s=>{const c=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.36,5),furDarkMat);c.position.set(s*0.42,-0.06,0.12);c.rotation.z=s*-1.15;headGroup.add(c);});
+m=new THREE.Mesh(new THREE.CylinderGeometry(0.19,0.35,0.62,7),furDarkMat);m.rotation.x=Math.PI/2;m.scale.set(1,1,0.85);m.position.set(0,-0.05,0.56);headGroup.add(m);
+m=new THREE.Mesh(new THREE.CylinderGeometry(0.19,0.19,0.07,10),snoutMat);m.rotation.x=Math.PI/2;m.scale.set(1.05,1,0.88);m.position.set(0,-0.04,0.88);headGroup.add(m);
+[-1,1].forEach(s=>{const n=new THREE.Mesh(new THREE.SphereGeometry(0.036,6,6),hoofMat);n.position.set(s*0.07,-0.03,0.91);headGroup.add(n);});
+const jawGroup=new THREE.Group();jawGroup.position.set(0,-0.18,0.24);jawGroup.rotation.x=0.04;headGroup.add(jawGroup);
+m=new THREE.Mesh(new THREE.CylinderGeometry(0.14,0.26,0.56,7),furDarkMat);m.rotation.x=Math.PI/2;m.scale.set(1,1,0.58);m.position.set(0,-0.02,0.3);jawGroup.add(m);
+[-1,1].forEach(s=>{const p0=V(s*0.16,0.02,0.30),p1=V(s*0.29,0.08,0.50),p2=V(s*0.36,0.28,0.58),tip=V(s*0.30,0.50,0.50);
+ jawGroup.add(createSegment(p0,p1,0.058,0.050,tuskMat,7));jawGroup.add(createSegment(p1,p2,0.050,0.036,tuskMat,7));jawGroup.add(createSegment(p2,tip,0.036,0.004,tuskMat,7));
+ const r=new THREE.Mesh(new THREE.TorusGeometry(0.054,0.015,6,10),bronzeGoldMat);r.position.copy(p1).lerp(p2,0.45);r.rotation.x=Math.PI/2.2;r.rotation.y=s*0.4;jawGroup.add(r);
+ const u=new THREE.Mesh(new THREE.ConeGeometry(0.032,0.14,5),tuskMat);u.position.set(s*0.21,-0.11,0.54);u.rotation.z=s*-0.9;u.rotation.x=0.4;headGroup.add(u);});
+[-1,1].forEach(s=>{const e=new THREE.Mesh(new THREE.OctahedronGeometry(0.048,0),eyeMat);e.scale.set(0.8,0.7,1.2);e.position.set(s*0.27,0.11,0.38);e.rotation.y=s*0.35;headGroup.add(e);
+ const b=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.06,0.22),furManeMat);b.position.set(s*0.27,0.17,0.36);b.rotation.z=s*-0.25;headGroup.add(b);});
+[-1,1].forEach(s=>{const g=new THREE.Group();g.position.set(s*0.31,0.32,-0.02);g.rotation.z=s*-0.45;g.rotation.x=0.18;headGroup.add(g);
+ const o=new THREE.Mesh(new THREE.ConeGeometry(0.13,0.34,4),furDarkMat);o.scale.set(1,1,0.55);o.position.y=0.15;g.add(o);});
+function hoof(){const h=new THREE.Group();[-1,1].forEach(t=>{const x=new THREE.Mesh(new THREE.CylinderGeometry(0.042,0.055,0.10,5),hoofMat);x.position.set(t*0.042,0.05,0.03);h.add(x);});return h;}
+[-1,1].forEach(s=>{const sp=new THREE.Group();sp.position.set(s*0.42,0.96,0.56);torsoGroup.add(sp);const el=V(0,-0.38,-0.08);sp.add(createSegment(O,el,0.23,0.17,furBodyMat,7));
+ const ep=new THREE.Group();ep.position.copy(el);sp.add(ep);const wr=V(0,-0.38,0.08);ep.add(createSegment(O,wr,0.16,0.12,furDarkMat,7));
+ ep.add(createSegment(V(0,-0.04,0.01),V(0,-0.33,0.07),0.175,0.13,steelMat,6));
+ const wp=new THREE.Group();wp.position.copy(wr);ep.add(wp);wp.add(createSegment(O,V(0,-0.14,0.02),0.11,0.10,furDarkMat,6));const h=hoof();h.position.set(0,-0.20,0.02);wp.add(h);});
+[-1,1].forEach(s=>{const hp=new THREE.Group();hp.position.set(s*0.40,0.98,-0.78);torsoGroup.add(hp);const kn=V(0,-0.36,0.16);hp.add(createSegment(O,kn,0.25,0.18,furBodyMat,7));
+ const kp=new THREE.Group();kp.position.copy(kn);hp.add(kp);const hk=V(0,-0.32,-0.24);kp.add(createSegment(O,hk,0.17,0.12,furDarkMat,7));
+ const hkp=new THREE.Group();hkp.position.copy(hk);kp.add(hkp);hkp.add(createSegment(O,V(0,-0.24,0.08),0.11,0.10,furDarkMat,6));const h=hoof();h.position.set(0,-0.30,0.08);hkp.add(h);});
+const tailGroup=new THREE.Group();tailGroup.position.set(0,1.16,-1.24);torsoGroup.add(tailGroup);
+const tp1=V(0,0.12,-0.18),tp2=V(0,0.02,-0.34);tailGroup.add(createSegment(O,tp1,0.06,0.045,furDarkMat,6));tailGroup.add(createSegment(tp1,tp2,0.045,0.03,furDarkMat,6));
+m=new THREE.Mesh(new THREE.ConeGeometry(0.08,0.22,5),furManeMat);m.position.set(0,-0.06,-0.40);m.rotation.x=-Math.PI/1.4;tailGroup.add(m);
+const ha=new THREE.Group();headGroup.add(ha);
+m=new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.42,0.68,6),steelMat);m.rotation.x=Math.PI/2.02;m.scale.set(1.05,1,0.48);m.position.set(0,0.24,0.46);ha.add(m);
+m=new THREE.Mesh(new THREE.ConeGeometry(0.085,0.42,5),darkIronMat);m.rotation.x=Math.PI/2.3;m.position.set(0,0.26,0.72);ha.add(m);
+m=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.10,0.56),bronzeGoldMat);m.position.set(0,0.34,0.42);m.rotation.x=0.22;ha.add(m);
+m=new THREE.Mesh(new THREE.OctahedronGeometry(0.06,0),runeMat);m.position.set(0,0.36,0.30);ha.add(m);
+m=new THREE.Mesh(new THREE.TorusGeometry(0.52,0.09,6,12),darkIronMat);m.position.set(0,1.24,0.80);m.rotation.x=0.32;m.scale.set(0.96,1,1);armorGroup.add(m);
+m=new THREE.Mesh(new THREE.OctahedronGeometry(0.11,0),runeMat);m.scale.set(0.9,1.2,0.5);m.position.set(0,1.04,1.06);armorGroup.add(m);
+[-1,1].forEach(s=>{const p=new THREE.Group();p.position.set(s*0.62,1.32,0.46);p.rotation.z=s*-0.52;armorGroup.add(p);
+ const a=new THREE.Mesh(new THREE.SphereGeometry(0.36,7,5,0,Math.PI*2,0,Math.PI*0.55),steelMat);a.scale.set(1,0.85,1.35);p.add(a);
+ const r=new THREE.Mesh(new THREE.TorusGeometry(0.35,0.03,5,10),bronzeGoldMat);r.rotation.x=Math.PI/2;r.scale.set(1,1.35,1);p.add(r);
+ const s1=new THREE.Mesh(new THREE.ConeGeometry(0.06,0.36,5),darkIronMat);s1.position.set(s*0.05,0.34,0.08);s1.rotation.z=s*-0.3;p.add(s1);
+ const s2=new THREE.Mesh(new THREE.ConeGeometry(0.05,0.28,5),darkIronMat);s2.position.set(s*0.08,0.28,-0.18);s2.rotation.z=s*-0.4;s2.rotation.x=-0.3;p.add(s2);});
+m=new THREE.Mesh(new THREE.CylinderGeometry(0.68,0.65,1.05,8,1,false,-0.95,1.9),darkIronMat);m.rotation.x=Math.PI/2;m.rotation.z=-Math.PI/2;m.position.set(0,1.14,-0.18);m.scale.set(1,1,1.06);armorGroup.add(m);
+[-0.45,0.08].forEach(z=>{const b=new THREE.Mesh(new THREE.TorusGeometry(0.64,0.042,6,14),leatherMat);b.position.set(0,1.12,z);b.scale.set(0.95,1,1);armorGroup.add(b);});
+[-1,1].forEach(s=>{const f=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.32,0.42),steelMat);f.position.set(s*0.64,1.15,-0.2);f.rotation.z=s*0.15;armorGroup.add(f);
+ const r=new THREE.Mesh(new THREE.OctahedronGeometry(0.08,0),runeMat);r.scale.set(0.3,1.1,0.9);r.position.set(s*0.68,1.15,-0.2);armorGroup.add(r);});
+const root=new THREE.Group();root.add(boarGroup);root.rotation.y=Math.PI;root.updateMatrixWorld(true);
+const out=new THREE.Group();
+root.traverse(o=>{if(!o.isMesh)return;let g=o.geometry.clone().toNonIndexed();g.applyMatrix4(o.matrixWorld);g.deleteAttribute('uv');g.computeVertexNormals();
+ const c=o.material.color.clone().convertSRGBToLinear();if(o.material===runeMat||o.material===eyeMat)c.multiplyScalar(1.6);if(o.material.metalness>0.5)c.multiplyScalar(1.25);
+ const n=g.attributes.position.count,col=new Float32Array(n*3);for(let i=0;i<n;i++){col[i*3]=c.r;col[i*3+1]=c.g;col[i*3+2]=c.b;}g.setAttribute('color',new THREE.BufferAttribute(col,3));
+ out.add(new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true})));});
+new THREE.GLTFExporter().parse(out,r=>{const u=new Uint8Array(r);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));window.GLB=btoa(s);},e=>{window.ERR=String(e);},{binary:true});
+</script></body></html>
