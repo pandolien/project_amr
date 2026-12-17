@@ -128,6 +128,27 @@ const SPECIES = {
     gait: { walkV: 1.0, walkT: 0.8, runV: 7.5, runT: 0.4, lift: 0.08, runLift: 0.15 },
     extra: ['Charge'],
   },
+  gbear: {
+    note: '강철 전투 곰 (사용자가 준 Gemini 디자인, 어깨 1.6 m, 판금·황금 룬). 걸음은 발 IK 방식 (사용자: 곰은 이쪽이 낫다)',
+    joints: [
+      ['hips', null, [0, -0.82, 1.34], [0, -0.22, 1.38], 0.7],
+      ['spine', 'hips', [0, -0.22, 1.38], [0, 0.48, 1.48], 0.78],
+      ['chest', 'spine', [0, 0.48, 1.48], [0, 0.78, 1.56], 0.86],
+      ['neck', 'chest', [0, 0.78, 1.56], [0, 1.24, 1.6], 0.5],
+      ['head', 'neck', [0, 1.24, 1.6], [0, 2.08, 1.62], 0.25],
+      ['jaw', 'head', [0, 1.48, 1.42], [0, 1.96, 1.4], 0.16],
+      ['tail1', 'hips', [0, -1.3, 1.36], [0, -1.6, 1.36], 0.15],
+      ['tail2', 'tail1', [0, -1.6, 1.36], [0, -1.65, 1.36], 0.0],
+      ['FLup', 'chest', [0.56, 0.65, 1.38], [0.56, 0.55, 0.8], 0.3], ['FLlow', 'FLup', [0.56, 0.55, 0.8], [0.56, 0.67, 0.16], 0.24], ['FLfoot', 'FLlow', [0.56, 0.67, 0.16], [0.56, 0.92, 0.02], 0.18],
+      ['FRup', 'chest', [-0.56, 0.65, 1.38], [-0.56, 0.55, 0.8], 0.3], ['FRlow', 'FRup', [-0.56, 0.55, 0.8], [-0.56, 0.67, 0.16], 0.24], ['FRfoot', 'FRlow', [-0.56, 0.67, 0.16], [-0.56, 0.92, 0.02], 0.18],
+      ['HLup', 'hips', [0.52, -0.82, 1.32], [0.52, -0.6, 0.78], 0.32], ['HLlow', 'HLup', [0.52, -0.6, 0.78], [0.52, -0.78, 0.16], 0.24], ['HLfoot', 'HLlow', [0.52, -0.78, 0.16], [0.52, -0.47, 0.02], 0.18],
+      ['HRup', 'hips', [-0.52, -0.82, 1.32], [-0.52, -0.6, 0.78], 0.32], ['HRlow', 'HRup', [-0.52, -0.6, 0.78], [-0.52, -0.78, 0.16], 0.24], ['HRfoot', 'HRlow', [-0.52, -0.78, 0.16], [-0.52, -0.47, 0.02], 0.18],
+    ],
+    only: { jaw: (c) => c[2] < 1.5 && c[1] > 1.45 && Math.abs(c[0]) < 0.25, FLup: (c) => c[2] < 1.2, FRup: (c) => c[2] < 1.2, HLup: (c) => c[2] < 1.15, HRup: (c) => c[2] < 1.15 },
+    gait: { walkV: 1.2, walkT: 1.15, runV: 6, runT: 0.6, lift: 0.14, runLift: 0.24 },
+    ikGait: true,
+    extra: ['RearSwipe', 'Roar'],
+  },
   bear: {
     note: '갑옷 곰 (어깨 1.4 m, 정예)',
     joints: [
@@ -146,6 +167,7 @@ const SPECIES = {
     ],
     only: { jaw: (c) => c[2] < 0.97 && c[1] > 1.1 && Math.abs(c[0]) < 0.12, FLup: (c) => c[2] < 0.85, FRup: (c) => c[2] < 0.85, HLup: (c) => c[2] < 0.85, HRup: (c) => c[2] < 0.85 },
     gait: { walkV: 1.0, walkT: 1.0, runV: 7.0, runT: 0.5, lift: 0.1, runLift: 0.18 },
+    ikGait: true,
     extra: ['RearSwipe', 'Roar'],
   },
 };
@@ -318,8 +340,14 @@ function clipsOf(name, sp) {
     const b = wave(t, 1.6), look = Math.sin(2 * Math.PI * t / 3.2);
     return { root: [0, 0, -0.005 + 0.004 * b], feet: still(), rot: { chest: [0.01 * b, 0, 0], neck: [0.03 * b, 0, 0.15 * look], head: [0, 0.05 * look, 0.12 * look], jaw: [-0.05 - 0.04 * (b + 1) / 2, 0, 0], tail1: [0.05, 0, 0.12 * wave(t, 1.6, 0.2)], tail2: [0.05, 0, 0.18 * wave(t, 1.6, 0.05)] } };
   } };
-  C.Walk = { len: G.walkT, loop: true, f: (t) => fkGait(sp, t, G.walkT, false) };
-  C.Run = { len: G.runT, loop: true, f: (t) => fkGait(sp, t, G.runT, true) };
+  if (sp.ikGait) {   // 발 IK 걸음 (곰: 사용자가 이쪽이 낫다고 함)
+    Object.assign(G, sp.gait);
+    C.Walk = { len: G.walkT, loop: true, f: (t) => gaitPose(sp, t, G.walkT, G.walkV, 0.66, OFF_WALK, G.lift, false) };
+    C.Run = { len: G.runT, loop: true, f: (t) => gaitPose(sp, t, G.runT, G.runV, 0.32, OFF_RUN, G.runLift, true) };
+  } else {
+    C.Walk = { len: G.walkT, loop: true, f: (t) => fkGait(sp, t, G.walkT, false) };
+    C.Run = { len: G.runT, loop: true, f: (t) => fkGait(sp, t, G.runT, true) };
+  }
   // 물기/들이받기: 웅크렸다(0~0.3) 앞으로 뻗으며 물고(0.3~0.5) 돌아온다
   C.Attack = { len: 0.9, f: (t) => {
     const c = bell(t, 0, 0.28, 0.42), l = bell(t, 0.26, 0.42, 0.75), open = bell(t, 0.22, 0.36, 0.46);
