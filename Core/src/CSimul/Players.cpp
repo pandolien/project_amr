@@ -96,26 +96,50 @@ bool PlayerWorld::LoadGround(const String& text, String* error) {
     return true;
 }
 
-bool PlayerWorld::ParseLayout(const String& text, String* error) {
-    slabs_.clear();
-    ramps_.clear();
-    walls_.clear();
-    packs_.clear();
-    enemies_.clear();
+bool PlayerWorld::ParseLayout(const String& text, String* error, bool append) {
+    if (!append) {
+        slabs_.clear();
+        ramps_.clear();
+        walls_.clear();
+        packs_.clear();
+        enemies_.clear();
+        houses_.clear();
+    }
     size_t pos = 0;
     String line;
     while (NextLine(text, &pos, &line)) {
         if (line.empty() || line[0] == '#') continue;
         if (strncmp(line.c_str(), "slab ", 5) == 0) {
             Slab s;
+            s.rot = false; s.cx = s.cy = 0; s.ca = 1; s.sa = 0;
             if (sscanf(line.c_str() + 5, "%lf %lf %lf %lf %lf", &s.x0, &s.y0, &s.x1, &s.y1, &s.z) != 5) { if (error) *error = "layout: slab 줄이 이상합니다: " + line; return false; }
             slabs_.push_back(s);
         } else if (strncmp(line.c_str(), "ramp ", 5) == 0) {
             Ramp r;
+            r.rot = false; r.cx = r.cy = 0; r.ca = 1; r.sa = 0;
             char axis = 'x';
             if (sscanf(line.c_str() + 5, "%lf %lf %lf %lf %lf %lf %c", &r.x0, &r.y0, &r.x1, &r.y1, &r.z0, &r.z1, &axis) != 7) { if (error) *error = "layout: ramp 줄이 이상합니다: " + line; return false; }
             r.alongX = axis != 'y';
             ramps_.push_back(r);
+        } else if (strncmp(line.c_str(), "oslab ", 6) == 0) {   // oslab cx cy ang s0 t0 s1 t1 z : 돌린 바닥판 (지역 좌표 s 는 ang 방향, t 는 그 왼쪽)
+            Slab s;
+            double a;
+            if (sscanf(line.c_str() + 6, "%lf %lf %lf %lf %lf %lf %lf %lf", &s.cx, &s.cy, &a, &s.x0, &s.y0, &s.x1, &s.y1, &s.z) != 8) { if (error) *error = "layout: oslab 줄이 이상합니다: " + line; return false; }
+            s.rot = true; s.ca = cos(a); s.sa = sin(a);
+            slabs_.push_back(s);
+        } else if (strncmp(line.c_str(), "oramp ", 6) == 0) {   // oramp cx cy ang s0 t0 s1 t1 z0 z1 s|t : 돌린 경사 (s 축이면 s0 에서 z0, s1 에서 z1)
+            Ramp r;
+            double a;
+            char axis = 's';
+            if (sscanf(line.c_str() + 6, "%lf %lf %lf %lf %lf %lf %lf %lf %lf %c", &r.cx, &r.cy, &a, &r.x0, &r.y0, &r.x1, &r.y1, &r.z0, &r.z1, &axis) != 10) { if (error) *error = "layout: oramp 줄이 이상합니다: " + line; return false; }
+            r.rot = true; r.ca = cos(a); r.sa = sin(a); r.alongX = axis != 't';
+            ramps_.push_back(r);
+        } else if (strncmp(line.c_str(), "house ", 6) == 0) {   // house cx cy ang 반길이 반폭 z0 z1 : 집 안 (카메라)
+            HouseBox h;
+            double a;
+            if (sscanf(line.c_str() + 6, "%lf %lf %lf %lf %lf %lf %lf", &h.cx, &h.cy, &a, &h.hl, &h.hw, &h.z0, &h.z1) != 7) { if (error) *error = "layout: house 줄이 이상합니다: " + line; return false; }
+            h.ca = cos(a); h.sa = sin(a);
+            houses_.push_back(h);
         } else if (strncmp(line.c_str(), "spawn ", 6) == 0) {
             double x, y;
             if (sscanf(line.c_str() + 6, "%lf %lf", &x, &y) == 2) SetSpawn(x, y);
@@ -153,17 +177,40 @@ double PlayerWorld::SurfaceAt(double x, double y, double zBase) const {
     if (terrain >= kMinGround && terrain <= zBase + kUp) best = terrain;
     for (size_t i = 0; i < slabs_.size(); i++) {
         const Slab& s = slabs_[i];
-        if (x >= s.x0 && x <= s.x1 && y >= s.y0 && y <= s.y1 && s.z <= zBase + kUp && s.z > best) best = s.z;
+        double u = x, v = y;
+        if (s.rot) {   // 지역 좌표로
+            const double dx = x - s.cx, dy = y - s.cy;
+            if (fabs(dx) > 40 || fabs(dy) > 40) continue;
+            u = dx * s.ca + dy * s.sa; v = -dx * s.sa + dy * s.ca;
+        }
+        if (u >= s.x0 && u <= s.x1 && v >= s.y0 && v <= s.y1 && s.z <= zBase + kUp && s.z > best) best = s.z;
     }
     for (size_t i = 0; i < ramps_.size(); i++) {
         const Ramp& r = ramps_[i];
-        if (x < r.x0 || x > r.x1 || y < r.y0 || y > r.y1) continue;
-        const double t = r.alongX ? (x - r.x0) / (r.x1 - r.x0) : (y - r.y0) / (r.y1 - r.y0);
+        double u = x, v = y;
+        if (r.rot) {
+            const double dx = x - r.cx, dy = y - r.cy;
+            if (fabs(dx) > 40 || fabs(dy) > 40) continue;
+            u = dx * r.ca + dy * r.sa; v = -dx * r.sa + dy * r.ca;
+        }
+        if (u < r.x0 || u > r.x1 || v < r.y0 || v > r.y1) continue;
+        const double t = r.alongX ? (u - r.x0) / (r.x1 - r.x0) : (v - r.y0) / (r.y1 - r.y0);
         const double z = r.z0 + (r.z1 - r.z0) * t;
         if (z <= zBase + kUp && z > best) best = z;
     }
     if (best < -50 || best < zBase - kDown) return -99.0;
     return best;
+}
+
+bool PlayerWorld::Indoors(double x, double y, double z) const {
+    for (size_t i = 0; i < houses_.size(); i++) {
+        const HouseBox& h = houses_[i];
+        const double dx = x - h.cx, dy = y - h.cy;
+        if (fabs(dx) > 40 || fabs(dy) > 40 || z < h.z0 || z > h.z1) continue;
+        const double u = dx * h.ca + dy * h.sa, v = -dx * h.sa + dy * h.ca;
+        if (fabs(u) <= h.hl && fabs(v) <= h.hw) return true;
+    }
+    return false;
 }
 
 bool PlayerWorld::ParseObstacles(const String& text, String* error) {

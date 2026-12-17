@@ -408,6 +408,22 @@ void testLayout() {
     check(p->y < -3.5, "2층 바닥판 위에서 아래(-y)로 걷는다");
 }
 
+// game2 집: 돌린 바닥판(oslab)·돌린 경사(oramp)·집 안(house), append 로 더하기
+void testRotatedLayout() {
+    PlayerWorld w;
+    String err;
+    check(w.ParseLayout("slab 100 100 101 101 1.5\n", &err), "먼저 있는 layout");
+    // 집 중심 (10, 20), 90 도 돌림: 지역 s 축 = 세계 +y, t 축 = 세계 -x
+    check(w.ParseLayout("oslab 10 20 1.5707963 -4 -3 4 3 4.0\n"
+                        "oramp 10 20 1.5707963 0 -1 3 1 1.0 4.0 s\n"
+                        "house 10 20 1.5707963 4 3 0.5 9\n", &err, true), "oslab/oramp/house 읽기 (append)");
+    check(fabs(w.SurfaceAt(100.5, 100.5, 1.5) - 1.5) < 1e-9, "append 는 앞의 것을 지우지 않는다");
+    check(fabs(w.SurfaceAt(10 + 2.5, 20 + 3.5, 4.0) - 4.0) < 1e-6, "돌린 바닥판 위 (세계 x 는 지역 -t, y 는 s)");
+    check(fabs(w.SurfaceAt(10 + 3.5, 20, 1.0) - 1.0) < 1e-9 && w.SurfaceAt(10 + 3.5, 20, 4.0) < 0, "돌린 바닥판 밖 (지역 t=-3.5): 땅이 너무 낮아 떨어짐");
+    check(fabs(w.SurfaceAt(10, 20 + 1.5, 2.5) - 2.5) < 0.05, "돌린 경사 가운데 높이 2.5 (s=1.5)");
+    check(w.Indoors(10 + 1, 20 + 2, 2.0) && !w.Indoors(10 + 3.5, 20, 2.0) && !w.Indoors(10, 20, 10.0), "집 안 판정 (돌린 상자)");
+}
+
 // game2: 직업과 동작 (평타, 대시 공격, 구르기 무적, 궁수 원거리, 시작 자리)
 void testGame2() {
     PlayerWorld w;
@@ -578,6 +594,7 @@ int main() {
     testHp();
     testJump();
     testLayout();
+    testRotatedLayout();
     testPacks();
     testEnemies();
     testGame2();

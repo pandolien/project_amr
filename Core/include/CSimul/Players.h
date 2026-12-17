@@ -96,8 +96,10 @@ struct Room {
 //   ramp x0 y0 x1 y1 z0 z1 x|y       경사/계단: 직사각형 안에서 x(또는 y) 가 커질수록 높이가 z0 에서 z1 으로 바뀐다
 //   spawn x y                        처음 서는 자리
 //   wall x0 y0 x1 y1 두께 zmin zmax  벽: 선분. 발 높이가 [zmin-0.35, zmax-0.35) 일 때만 막는다 (층마다 다른 벽이 막도록)
-struct Slab { double x0, y0, x1, y1, z; };
-struct Ramp { double x0, y0, x1, y1, z0, z1; bool alongX; };
+// 바닥판·경사: 축에 나란한 사각형. rot 이면 (cx, cy) 에서 ang 만큼 돌린 지역 좌표 (s, t) 의 사각형 [x0,x1]x[y0,y1] (game2 집: oslab/oramp 줄)
+struct Slab { double x0, y0, x1, y1, z; bool rot; double cx, cy, ca, sa; };
+struct Ramp { double x0, y0, x1, y1, z0, z1; bool alongX; bool rot; double cx, cy, ca, sa; };
+struct HouseBox { double cx, cy, ca, sa, hl, hw, z0, z1; };   // 집 안 (카메라를 당기는 곳): 돌린 사각형과 높이
 struct Wall { double x0, y0, x1, y1, half, zmin, zmax; };
 // 치료 상자 (오버워치처럼 바닥에 놓여 있다): 다친 사람이 다가가면 체력을 채우고, 한동안 사라졌다가 다시 나타난다. 저절로 회복되지는 않는다.
 //   pack x y z kind     kind 0 작은 상자(+30, 10 초 뒤 다시), 1 큰 상자(+100, 25 초 뒤 다시)
@@ -218,7 +220,9 @@ public:
 
     bool LoadGround(const String& text, String* error);            // tools/make_ground.js 가 만든 ground.txt
     bool ParseObstacles(const String& text, String* error);        // obstacles.txt: "x y 반지름" 줄들
-    bool ParseLayout(const String& text, String* error);           // layout.txt: 바닥판/경사/벽 (여러 층 건물)
+    bool ParseLayout(const String& text, String* error, bool append = false);   // append: 지금 것을 지우지 않고 더한다
+    // (x, y, z) 가 집 안인가 (layout 의 house 줄). 카메라를 사람 가까이 당기는 데 쓴다
+    bool Indoors(double x, double y, double z) const;           // layout.txt: 바닥판/경사/벽 (여러 층 건물)
     double SurfaceAt(double x, double y, double zBase) const;      // 발 높이 zBase 에서 걸어갈 수 있는 면의 높이 (없으면 -99). layout 이 없으면 GroundAt 과 같다
     bool CanStand(double x, double y, double zBase) const { return isFree(x, y, -1, 0.0, zBase); }   // 그 높이에서 그 자리에 설 수 있나 (지도 검사용)
     int EnemyCount() const { return static_cast<int>(enemies_.size()); }
@@ -313,6 +317,7 @@ private:
     Array<Circle2> external_;
     Array<Slab> slabs_;
     Array<Ramp> ramps_;
+    Array<HouseBox> houses_;
     Array<Wall> walls_;
     Array<Pack> packs_;
     Array<Enemy> enemies_;

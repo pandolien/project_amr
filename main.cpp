@@ -1262,6 +1262,11 @@ public:
                 logError(QString::fromUtf8("layout.txt: %1").arg(simulqt::ToQ(err)));
         }
         b.clear();
+        if (game2 && simul::ReadAllBytes(dir + "/houses_layout.txt", &b, &err) && !b.empty()) {   // game2 집: 층 바닥·계단·벽·집 안 (tools/make_game2_house.js)
+            if (!game_->World().ParseLayout(simul::String(reinterpret_cast<const char*>(&b[0]), b.size()), &err, true))
+                logError(QString::fromUtf8("houses_layout.txt: %1").arg(simulqt::ToQ(err)));
+        }
+        b.clear();
         if (simul::ReadAllBytes(dir + "/villagers/portals.txt", &b, &err) && !b.empty()) {   // 건물 내부 (B 키로 들어가고 나온다)
             if (!game_->World().ParsePortals(simul::String(reinterpret_cast<const char*>(&b[0]), b.size()), &err))
                 logError(QString::fromUtf8("portals.txt: %1").arg(simulqt::ToQ(err)));
@@ -1362,7 +1367,8 @@ public:
             const double fx = sin(me->yaw), fy = -cos(me->yaw), rx = -cos(me->yaw), ry = -sin(me->yaw), side = k == 0 ? 2.0 : -2.0;
             d->x = me->x + fx * 4.5 + rx * side;
             d->y = me->y + fy * 4.5 + ry * side;
-            d->z = game_->World().GroundAt(d->x, d->y);
+            const double g = game_->World().GroundAt(d->x, d->y), sf = game_->World().SurfaceAt(d->x, d->y, g + 0.3);   // 집 안이면 1층 바닥
+            d->z = sf > -50 ? sf : g;
         }
     }
     void setupLocalPlay() {
@@ -1378,8 +1384,12 @@ public:
         cmd("class %d %d", kDummyB, 2);
         if (simul::sim::Player* me = game_->World().Find(kMe)) {   // 다른 사람이 접속해도 겹치지 않게 내 시작 자리(A)로
             me->yaw = me->inYaw = 0.785398;   // 맵 가운데(성터) 쪽을 본다
-            double tx = 0, ty = 0;   // 시험용: 환경 변수 GAME2_TP="x y" 면 그 자리에서 시작 (경사·계단에서 발 IK 보기 등)
-            if (const char* tp = getenv("GAME2_TP")) if (sscanf(tp, "%lf %lf", &tx, &ty) == 2) { me->x = tx; me->y = ty; const double g = game_->World().SurfaceAt(tx, ty, 50.0); if (g > -50) me->z = g; }
+            double tx = 0, ty = 0, tyaw = 0;   // 시험용: 환경 변수 GAME2_TP="x y [방향 rad]" 면 그 자리에서 시작 (경사·계단·집 앞)
+            if (const char* tp = getenv("GAME2_TP")) {
+                const int n = sscanf(tp, "%lf %lf %lf", &tx, &ty, &tyaw);
+                if (n >= 2) { me->x = tx; me->y = ty; const double g = game_->World().SurfaceAt(tx, ty, game_->World().GroundAt(tx, ty) + 0.3); if (g > -50) me->z = g; }
+                if (n == 3) me->yaw = me->inYaw = tyaw;
+            }
         }
         placeDummies(true);
         localPlay_ = true;
@@ -1563,6 +1573,11 @@ public:
             const double wantDist = qBound(lockBaseDist_, lockBaseDist_ + sep * 0.5, 20.0 > lockBaseDist_ ? 20.0 : lockBaseDist_);
             dist += (wantDist - dist) * 0.15;
         }
+        // 집 안이면 카메라를 가까이 당긴다 (벽·위층에 가리지 않게). 나오면 원래 거리로
+        const bool inside = game_->World().Indoors(me->x, me->y, me->z - me->jumpH);
+        if (inside && !indoorCam_) { indoorCam_ = true; indoorBaseDist_ = dist; }
+        else if (!inside && indoorCam_) { indoorCam_ = false; dist = indoorBaseDist_; }
+        if (inside) dist += ((dist < kIndoorDist ? dist : kIndoorDist) - dist) * 0.2;
         const float k = 0.35f;
         viewer_->SetCamera(dhVector(cur.x + (want.x - cur.x) * k, cur.y + (want.y - cur.y) * k, cur.z + (want.z - cur.z) * k), dist, camYaw, viewer_->CameraPitch());
         stepParticles(me);
@@ -2667,6 +2682,9 @@ private:
     bool mouseLook_ = false;
     bool lockCam_ = false;            // game2: 록온 카메라를 쓰는 중
     double lockBaseDist_ = 7.0;       // game2: 록온 전 카메라 거리 (풀면 돌아감)
+    bool indoorCam_ = false;      // 집 안이라 카메라를 당겨 둔 동안
+    double indoorBaseDist_ = 7.0;
+    static constexpr double kIndoorDist = 2.4;
     simul::sim::Particles particles_;  // game2: 파티클 이펙트
     QElapsedTimer fxClock_;
     SkillFx* skillFx_ = nullptr;      // game2: 기술 효과 (날아가는 것, 덫)
@@ -2715,6 +2733,8 @@ bool FindGame2(Options* o) {
         if (!QFileInfo(map).isFile()) continue;
         o->file = map.toLocal8Bit().constData();
         o->dataDir = g.absolutePath().toLocal8Bit().constData();
+        const QString houses = g.filePath("houses.glb");   // 집 (tools/make_game2_house.js, 자리는 slots.txt)
+        if (QFileInfo(houses).isFile() && qgetenv("GAME2_HOUSES") != "0") o->moreFiles.push_back(houses.toLocal8Bit().constData());
         o->noFall = true;
         return true;
     }
