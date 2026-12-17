@@ -306,14 +306,13 @@ function legFK(front, run, phi) {
   if (front) return run ? [0.58 * c, -(0.85 * lift - 0.1 * push), -0.55 * lift] : [0.34 * c, -0.65 * lift, -0.35 * lift];
   return run ? [0.56 * c, -(0.65 * lift - 0.2 * push), 0.55 * lift - 0.25 * push] : [0.32 * c, -0.48 * lift, 0.45 * lift];
 }
-function fkGait(sp, t, T, run) {
-  const ph = 2 * Math.PI * t / T, P = Math.PI, rot = {};
-  const ang = run ? { FR: [1, ph], FL: [1, ph + 0.55], HR: [0, ph + P], HL: [0, ph + P + 0.5] }
-                  : { FR: [1, ph + P * 0.5], FL: [1, ph + P * 1.5], HR: [0, ph], HL: [0, ph + P] };
+function fkRaw(sp, t, T, run) {
+  const ph = 2 * Math.PI * t / T, rot = {};
+  const ang = fkPhases(run, ph);
   for (const L in ang) { const a = legFK(ang[L][0], run, ang[L][1]); rot[L + 'up'] = [a[0], 0, 0]; rot[L + 'low'] = [a[1], 0, 0]; rot[L + 'foot'] = [a[2], 0, 0]; }
   const H = J0(sp, 'hips')[2], k = H / 1.0;   // 위아래 흔들림은 몸 크기에 맞춘다 (Gemini 멧돼지 = 1 m)
-  const bounce = run ? (0.06 + 0.08 * Math.sin(ph)) * k : 0.025 * Math.sin(2 * ph) * k;
-  const pitch = run ? -0.12 * Math.cos(ph) : -0.025 * Math.sin(2 * ph);
+  const bounce = run ? (0.04 + 0.06 * Math.sin(ph)) * k : 0.02 * Math.sin(2 * ph) * k;
+  const pitch = run ? -0.1 * Math.cos(ph) : -0.025 * Math.sin(2 * ph);
   const roll = run ? 0 : 0.045 * Math.sin(ph);
   // 몸 가운데(골반과 가슴 사이)를 축으로 기울인다
   const hp = J0(sp, 'hips'), ce = lerp3(hp, J0(sp, 'chest'), 0.5), q = qMul(qAxis([1, 0, 0], pitch), qAxis([0, 1, 0], roll));
@@ -325,6 +324,42 @@ function fkGait(sp, t, T, run) {
   rot.tail2 = [run ? 0.15 : 0.05, 0, 0.15 * Math.sin(ph - 0.6)];
   return { root: add(off, [0, 0, bounce]), rootQ: q, rot };
 }
+const fkPhases = (run, ph) => { const P = Math.PI; return run ? { FR: [1, ph], FL: [1, ph + 0.55], HR: [0, ph + P], HL: [0, ph + P + 0.5] }
+  : { FR: [1, ph + P * 0.5], FL: [1, ph + P * 1.5], HR: [0, ph], HL: [0, ph + P] }; };
+function fkTips(sp, pose) {   // FK 자세에서 발끝 월드 자리 - 서 있을 때 발끝 (= IK 의 at)
+  const W = solve(sp, pose), out = {};
+  for (const [L] of LEGS) { const j = sp.joints.find((x) => x[0] === L + 'foot'); out[L] = sub(add(W[L + 'foot'].t, qRot(W[L + 'foot'].q, sub(j[3], j[2]))), j[3]); }
+  return out;
+}
+// 걸음: Gemini 각도 곡선으로 몸과 다리를 움직이되, 디딤(sin φ >= 0) 동안은 발을 땅에 붙여 일정한 속도로 뒤로 밀고,
+// 들 때도 땅 아래로 내려가지 않게 한 뒤 발 IK 로 다시 푼다 (2026-12-17 다듬기: 발 미끄러짐·묻힘)
+function fkGait(sp, t, T, run) {
+  const key = sp.note + (run ? 'R' : 'W') + T;
+  if (!fkGait.cache) fkGait.cache = {};
+  let ends = fkGait.cache[key];
+  if (!ends) {   // 다리마다 디딤 시작(φ=0)·끝(φ=π) 발 앞뒤 자리
+    ends = {};
+    for (const [L] of LEGS) {
+      const o = fkPhases(run, 0)[L][1], tAt = (phi) => ((((phi - o) / (2 * Math.PI)) % 1 + 1) % 1) * T;
+      ends[L] = [fkTips(sp, fkRaw(sp, tAt(0), T, run))[L][1], fkTips(sp, fkRaw(sp, tAt(Math.PI), T, run))[L][1]];
+    }
+    fkGait.cache[key] = ends;
+  }
+  const pose = fkRaw(sp, t, T, run), tips = fkTips(sp, pose), ph = 2 * Math.PI * t / T, phs = fkPhases(run, ph), feet = {};
+  for (const [L, fr] of LEGS) {
+    const phi = ((phs[L][1] % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), at = tips[L].slice();
+    if (phi <= Math.PI) {   // 디딤: 땅에 붙여 곧게 뒤로
+      const u = phi / Math.PI; at[1] = lerp(ends[L][0], ends[L][1], u); at[2] = 0;
+      feet[L] = { at, pitch: 0 };
+    } else {                // 들기: Gemini 궤적, 땅 위로만, 처음·끝은 디딤 자리와 이어지게
+      const u = (phi - Math.PI) / Math.PI, e = Math.sin(Math.PI * u);
+      at[1] = lerp(lerp(ends[L][1], ends[L][0], smooth(u)), at[1], e); at[2] = Math.max(at[2], 0) * e + (run ? 0.12 : 0.05) * J0(sp, 'hips')[2] * e;
+      feet[L] = { at, pitch: (fr > 0 ? -0.8 : -0.9) * e };
+    }
+  }
+  pose.feet = feet;
+  return pose;
+}
 const OFF_WALK = { HL: 0, FL: 0.25, HR: 0.5, FR: 0.75 };   // 옆걸음 순서 (뒷다리 -> 같은 쪽 앞다리)
 const OFF_RUN = { HL: 0, HR: 0.1, FL: 0.45, FR: 0.55 };    // 뛰는 짐승의 달리기 (뒷다리 둘이 차고 앞다리 둘이 받음)
 const still = () => ({ FL: { at: [0, 0, 0] }, FR: { at: [0, 0, 0] }, HL: { at: [0, 0, 0] }, HR: { at: [0, 0, 0] } });
@@ -334,7 +369,12 @@ const bell = (t, a, m, b) => (t < m ? ramp(t, a, m) : 1 - ramp(t, m, b));
 function clipsOf(name, sp) {
   const H = J0(sp, 'hips')[2], G = Object.assign({}, sp.gait);
   G.walkT = 2 * Math.PI / 5 * Math.sqrt(H / 1.0); G.runT = 2 * Math.PI / 12 * Math.sqrt(H / 1.0);
-  G.walkV = 4 * H * Math.sin(0.34) / G.walkT; G.runV = 4 * H * Math.sin(0.58) / G.runT;
+  if (!sp.ikGait) {   // 디딤 보폭 / 반주기 = 실제 속도
+    fkGait(sp, 0, G.walkT, false); fkGait(sp, 0, G.runT, true);
+    const st = (run, T) => { const e = fkGait.cache[sp.note + (run ? 'R' : 'W') + T]; let a = 0; for (const L in e) a += (e[L][0] - e[L][1]) / 4; return a / (T / 2); };
+    G.walkV = st(false, G.walkT); G.runV = st(true, G.runT);
+    console.log('  걸음 속도 walk ' + G.walkV.toFixed(2) + ' m/s, run ' + G.runV.toFixed(2) + ' m/s');
+  }
   const C = {};
   C.Idle = { len: 3.2, loop: true, f: (t) => {
     const b = wave(t, 1.6), look = Math.sin(2 * Math.PI * t / 3.2);
@@ -349,12 +389,19 @@ function clipsOf(name, sp) {
     C.Run = { len: G.runT, loop: true, f: (t) => fkGait(sp, t, G.runT, true) };
   }
   // 물기/들이받기: 웅크렸다(0~0.3) 앞으로 뻗으며 물고(0.3~0.5) 돌아온다
-  C.Attack = { len: 0.9, f: (t) => {
-    const c = bell(t, 0, 0.28, 0.42), l = bell(t, 0.26, 0.42, 0.75), open = bell(t, 0.22, 0.36, 0.46);
-    const feet = still(); feet.FL.at = [0, 0.18 * l, 0.1 * bell(t, 0.3, 0.38, 0.5)]; feet.FR.at = [0, 0.22 * l, 0.12 * bell(t, 0.28, 0.36, 0.48)];
-    feet.HL.at = [0, -0.05 * c, 0]; feet.HR.at = [0, -0.05 * c, 0];
-    return { root: [0, -0.08 * c + 0.18 * l, -0.08 * c + 0.03 * l], feet,
-      rot: { hips: [0.1 * c - 0.05 * l, 0, 0], spine: [-0.05 * c, 0, 0], chest: [-0.12 * c + 0.12 * l, 0, 0], neck: [-0.35 * c + 0.25 * l, 0, 0], head: [-0.15 * c - 0.1 * l, 0, 0.15 * l], jaw: [-0.55 * open, 0, 0], tail1: [0.4 * c, 0, 0], tail2: [0.2 * c, 0, 0] } };
+  // 물기 (2026-12-17 다듬기): 뒤로 웅크림(0~0.3) -> 앞발을 들며 덮쳐 물기(0.3~0.5, 0.46 에 입 닫힘) -> 물고 머리 흔들기(0.5~0.75) -> 돌아옴
+  C.Attack = { len: 1.1, f: (t) => {
+    const k = J0(sp, 'hips')[2] / 0.7;   // 늑대 기준 크기 배수
+    const c = bell(t, 0, 0.28, 0.4), l = bell(t, 0.28, 0.46, 0.95), up = bell(t, 0.3, 0.4, 0.55);
+    const open = bell(t, 0.24, 0.38, 0.47), shake = Math.sin(2 * Math.PI * 7 * t) * bell(t, 0.48, 0.58, 0.78);
+    const feet = still();
+    feet.FL.at = [0, (-0.06 * c + 0.36 * l) * k, 0.16 * up * k]; feet.FL.pitch = -0.6 * up;
+    feet.FR.at = [0, (-0.06 * c + 0.4 * l) * k, 0.2 * bell(t, 0.28, 0.38, 0.52) * k]; feet.FR.pitch = -0.7 * up;
+    feet.HL.at = [0, (-0.04 * c + 0.12 * l) * k, 0]; feet.HR.at = [0, (-0.04 * c + 0.14 * l) * k, 0];
+    return { root: [0.02 * shake * k, (-0.1 * c + 0.3 * l) * k, (-0.1 * c + 0.05 * up) * k], feet,
+      rot: { hips: [0.12 * c - 0.06 * l, 0, 0.04 * shake], spine: [-0.06 * c + 0.05 * up, 0, 0], chest: [-0.14 * c + 0.16 * up, 0, -0.05 * shake],
+        neck: [-0.4 * c + 0.25 * l, 0, 0.18 * shake], head: [-0.15 * c - 0.12 * l, 0.25 * shake, 0.12 * shake], jaw: [-0.7 * open - 0.1 * bell(t, 0.5, 0.6, 0.8), 0, 0],
+        tail1: [0.45 * c - 0.1 * l, 0, 0.2 * shake], tail2: [0.25 * c, 0, 0.25 * shake] } };
   } };
   C.Hit = { len: 0.45, f: (t) => {
     const h = bell(t, 0, 0.08, 0.45);
