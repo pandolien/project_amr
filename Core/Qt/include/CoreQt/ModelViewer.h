@@ -219,6 +219,15 @@ public:
     dhMat SensorCameraPose() const;  // 지금 센서 자세 (월드)
     const simul::sensor::CameraImage& RenderSensorCamera();  // 지금 자세로 한 번 찍은 영상 (sensorCameraRendered 도 나간다). 카메라가 없으면 빈 영상
     const simul::sensor::CameraImage& LastSensorCameraImage() const { return cameraImage_; }
+    // 3D 화면에 겹쳐 그리는 선 (경로, 자취 등). 점은 로봇의 루트 링크 좌표계 (정적 모델이면 모델 좌표계), 이어서 그린다. 빈 배열을 주면 지운다.
+    struct OverlayLine {
+        simul::Array<dhVector> points;
+        QVector4D color;
+        float width;      // 픽셀 (드라이버에 따라 1 로 제한될 수 있다)
+        bool onTop;       // 물체에 가려져도 보인다
+        OverlayLine() : color(1, 1, 1, 1), width(2.0f), onTop(false) {}
+    };
+    void SetOverlayLines(const simul::Array<OverlayLine>& lines) { overlay_ = lines; update(); }
     void SetObjectPosition(float x, float y, float z);
     dhVector ObjectPosition() const;
     void ResetObjectPosition() { SetObjectPosition(0, 0, 0); }
@@ -328,6 +337,8 @@ private:
     dhMat itemWorld(const Item& it) const;
     float objectMinZ() const;  // 이동량을 뺀 오브젝트 좌표계에서 가장 낮은 점의 높이 (캐시)
     void drawLidar();
+    void drawOverlayLines();
+    simul::Array<OverlayLine> overlay_;
     void drawSensorCameraFrustum();
     struct SunLighting {   // 태양 모드의 빛 (해 고도에서 계산)
         bool on;

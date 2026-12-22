@@ -2218,6 +2218,27 @@ void ModelViewer::drawLidar() {
     glEnable(GL_DEPTH_TEST);
 }
 
+void ModelViewer::drawOverlayLines() {
+    simul::Array<float> v;
+    for (size_t i = 0; i < overlay_.size(); i++) {
+        const OverlayLine& line = overlay_[i];
+        if (line.points.size() < 2) continue;
+        v.clear();
+        for (size_t k = 0; k < line.points.size(); k++) {
+            v.push_back(line.points[k].x + objectPos_.x);
+            v.push_back(line.points[k].y + objectPos_.y);
+            v.push_back(line.points[k].z + objectPos_.z);
+        }
+        if (line.onTop) glDisable(GL_DEPTH_TEST);
+        glLineWidth(line.width);
+        prog_->setUniformValue("uColor", line.color);
+        prog_->setAttributeArray(0, GL_FLOAT, v.data(), 3);
+        glDrawArrays(GL_LINE_STRIP, 0, static_cast<GLsizei>(line.points.size()));
+        if (line.onTop) glEnable(GL_DEPTH_TEST);
+    }
+    glLineWidth(1.0f);
+}
+
 void ModelViewer::paintGL() {
     QElapsedTimer paintTimer;
     paintTimer.start();
@@ -2459,6 +2480,14 @@ void ModelViewer::paintScene() {
         prog_->enableAttributeArray(0);
         prog_->disableAttributeArray(1);
         drawLidar();
+    }
+    if (!overlay_.empty()) {
+        prog_->setUniformValue("uLit", 0.0f);
+        prog_->setUniformValue("uMVP", proj * view);
+        prog_->setUniformValue("uModelView", view);
+        prog_->enableAttributeArray(0);
+        prog_->disableAttributeArray(1);
+        drawOverlayLines();
     }
     if (cameraOn_ && cameraDraw_) {
         prog_->setUniformValue("uLit", 0.0f);

@@ -52,6 +52,8 @@ struct Options {
     simul::String projectFile; // --project 파일: project.simul 을 열어 장면, 스크립트 등록, 자동 시작까지 한다
     simul::String makeMarker;  // --make-marker 명세: ArUco/ChArUco 마커 메시와 URDF 를 만들고 끝낸다
     simul::String makeMarkerDir;  // --marker-dir: 마커 파일을 쓸 폴더 (기본 현재 폴더)
+    struct Track { double speed; bool feedforward; double payload; };   // --track 속도,방법,무게
+    simul::Array<Track> tracks;   // 로봇팔 곡선 추종 시험을 이 순서로 실행한다
     bool aabb;                 // AABB 충돌 박스를 처음부터 표시
     bool obb;                  // OBB 충돌 박스를 처음부터 표시
     bool torque;               // 관절별 중력 토크를 출력 (--info 와 같이)
@@ -154,6 +156,8 @@ void PrintUsage(const char* exe) {
         "  --drag x0,y0,x1,y1 3D 화면에서 마우스를 (x0,y0) 에서 누르고 (x1,y1) 까지 끈 것처럼 처리 (좌표계 화살표 이동 확인용. 팔 링크를 --select 로 골라 끌면 IK 로 관절이 따라오고 관절 값을 출력)\n"
         "  --motors-off       모터를 끈 상태로 시작: 관절이 중력, 관성, 마찰에 따라 움직임 (보기 > 모터 끄기 / M)\n"
         "  --simulate 초      (확인용) 모터를 끄고 그 시간만큼 진행한 뒤 관절 값을 출력\n"
+        "  --track 속도[,fb|ff[,무게]]  로봇팔 곡선 추종 시험: 팔 끝이 3차원 곡선을 등속(m/s)으로 따라가고 벗어난 거리를 잰다 (물리 > 로봇팔 곡선 추종 시험 / K).\n"
+        "                     fb = 오차만 고치기(기본), ff = 필요한 힘 미리 계산, 무게 = 로봇이 모르는 물건(kg). 여러 번 주면 차례로 실행해 겹쳐 비교. 파일이 없으면 샘플 팔을 연다\n"
         "  --no-fall          중력 낙하를 끈다 (기본은 들어 올린 물체가 바닥으로 떨어짐)\n"
         "  --settle           (확인용) 낙하가 끝날 때까지 진행하고 위치를 출력\n"
         "  --move x,y,z       시작할 때 오브젝트(정적 모델, 로봇 전체)를 이 위치(월드, m)로 옮김\n"
@@ -225,6 +229,20 @@ int ParseArgs(int argc, char** argv, Options* o) {
         }
         if (a == "--motors-off") { o->motorsOff = true; continue; }
         if (a == "--simulate" && hasNext) { o->simulate = atof(argv[++i]); o->motorsOff = true; continue; }
+        if (a == "--track" && hasNext) {
+            Options::Track t;
+            char mode[4] = "fb";
+            t.speed = t.payload = 0.0;
+            const int n = sscanf(argv[++i], "%lf,%3[a-z],%lf", &t.speed, mode, &t.payload);
+            t.feedforward = strcmp(mode, "ff") == 0;
+            const bool ok = n >= 1 && (t.feedforward || strcmp(mode, "fb") == 0);
+            if (!ok || !(t.speed > 0.0) || t.payload < 0.0) {
+                fprintf(stderr, "--track 은 속도[,fb|ff[,무게]] 형식입니다 (예: 1.2,ff,0.5)\n");
+                return 2;
+            }
+            o->tracks.push_back(t);
+            continue;
+        }
         if (a == "--no-fall") { o->noFall = true; continue; }
         if (a == "--settle") { o->settle = true; continue; }
         if (a == "--lidar" && hasNext) {
@@ -597,6 +615,7 @@ int PrintInfo(const Options& o) {
 #include "CoreQt/CameraView.h"
 #include "CoreQt/LidarPlot.h"
 #include "CoreQt/SunPanel.h"
+#include "CoreQt/CurveTrackPanel.h"
 #include "CoreQt/ModelViewer.h"
 #include "CoreQt/StructurePanel.h"
 
@@ -764,6 +783,7 @@ public:
                 log_->Info(QString::fromUtf8("중력 가속도: %1, %2, %3 m/s²").arg(gx).arg(gy).arg(gz));
                 viewer_->SetGravity(gx, gy, gz);
                 sim_.SetGravity(gravity_);
+                trackPanel_->SetGravity(gravity_);
                 updateTorques();
             } else {
                 QMessageBox::warning(this, QString::fromUtf8("중력 가속도"), QString::fromUtf8("숫자 세 개(gx, gy, gz)를 넣어 주세요."));
@@ -851,6 +871,27 @@ public:
         });
         motorsOff_ = false;
         motors->setChecked(o.motorsOff);
+        motorsAct_ = motors;
+        fallAct_ = fall;
+        trackPanel_ = new CurveTrackPanel(viewer_);
+        trackPanel_->SetGravity(gravity_);
+        trackDock_ = new QDockWidget(QString::fromUtf8("로봇팔 곡선 추종 시험"), this);
+        trackDock_->setWidget(trackPanel_);
+        addDockWidget(Qt::RightDockWidgetArea, trackDock_);
+        configureDock(trackDock_);
+        trackDock_->hide();
+        QAction* track = trackDock_->toggleViewAction();
+        track->setText(QString::fromUtf8("로봇팔 곡선 추종 시험"));
+        track->setShortcut(Qt::Key_K);
+        phys->addAction(track);
+        QObject::connect(track, &QAction::triggered, this, [this](bool on) { if (on && !viewer_->HasRobot()) openSampleArm(); });
+        QObject::connect(trackDock_, &QDockWidget::visibilityChanged, this, [this](bool) { setTrackVisible(!trackDock_->isHidden()); });
+        QObject::connect(trackPanel_, &CurveTrackPanel::started, this, [this]() { motorsAct_->setChecked(false); });   // 두 시뮬레이션이 같은 관절을 움직이지 않게
+        QObject::connect(trackPanel_, &CurveTrackPanel::jointValuesChanged, this, [this](const simul::urdf::JointValues& q) { showMovedJoints(q); });
+        QObject::connect(trackPanel_, &CurveTrackPanel::finished, this, [this](const QString& text) {
+            log_->Info(QString::fromUtf8("곡선 추종: %1").arg(text));
+            startNextTrack();
+        });
         phys->addSeparator();
         QAction* resetPos = phys->addAction(QString::fromUtf8("오브젝트 위치 초기화"));
         QObject::connect(resetPos, &QAction::triggered, viewer_, [this]() { viewer_->ResetObjectPosition(); });
@@ -1406,6 +1447,27 @@ public:
         if (o.hasMove) viewer_->SetObjectPosition(o.move[0], o.move[1], o.move[2]);
     }
 
+    // --track: 곡선 추종 시험을 차례로 실행한다. toEnd 면 화면 갱신을 기다리지 않고 모두 끝낸 뒤 결과를 출력한다 (--shot 용)
+    bool runTracks(const Options& o, bool toEnd) {
+        if (o.tracks.empty()) return true;
+        if (!viewer_->HasRobot() && !openSampleArm()) return false;
+        trackDock_->show();
+        setTrackVisible(true);
+        if (!toEnd) {
+            for (size_t i = 0; i < o.tracks.size(); i++) trackQueue_.push_back(o.tracks[i]);
+            startNextTrack();
+            return true;
+        }
+        for (size_t i = 0; i < o.tracks.size(); i++) {
+            if (!startTrack(o.tracks[i])) return false;
+            trackPanel_->Finish();
+            const simul::tracking::TrackStats& st = trackPanel_->Tracker().Stats();
+            printf("곡선 추종 %.2f m/s, %s, 물건 %.2f kg: 최대 %.1f mm, RMS %.1f mm 벗어남\n", o.tracks[i].speed, o.tracks[i].feedforward ? "힘 미리 계산" : "오차만 고치기",
+                   o.tracks[i].payload, st.maxError * 1000.0, st.rmsError * 1000.0);
+        }
+        return true;
+    }
+
     // 확인용: 모터를 끈 시뮬레이션을 seconds 초만큼 (1/60 초씩) 진행하고 관절 값을 출력한다
     void runSimulation(double seconds) {
         if (!viewer_->HasRobot() || !motorsOff_) return;
@@ -1435,6 +1497,45 @@ protected:
     }
 
 private:
+    bool openSampleArm() {
+        QStringList dirs;
+#ifdef SIMUL_DATA_DIR
+        dirs << QString::fromUtf8(SIMUL_DATA_DIR);
+#endif
+        dirs << QCoreApplication::applicationDirPath() + "/Data" << QCoreApplication::applicationDirPath() + "/../Data";
+        for (int i = 0; i < dirs.size(); i++) {
+            const QString path = QDir(dirs[i]).filePath("Object/samples/arm.urdf");
+            if (QFileInfo(path).isFile()) return openFile(path);
+        }
+        logError(QString::fromUtf8("샘플 로봇팔(Data/Object/samples/arm.urdf)을 찾을 수 없습니다"));
+        return false;
+    }
+
+    // 시험 창이 열려 있는 동안 받침대를 바닥에 고정한다: 중력 낙하가 켜져 있으면 뻗은 팔의 무게로 로봇이 통째로 기울어 곡선에서 벗어난다
+    void setTrackVisible(bool on) {
+        trackPanel_->SetPreviewVisible(on);
+        if (on == trackShown_) return;
+        trackShown_ = on;
+        if (on) fallWasOn_ = fallAct_->isChecked();
+        if (fallWasOn_) fallAct_->setChecked(!on);
+    }
+
+    bool startTrack(const Options::Track& t) {
+        trackPanel_->SetInputs(t.speed, t.feedforward ? simul::tracking::kFeedforward : simul::tracking::kFeedback, t.payload);
+        QString err;
+        if (trackPanel_->Start(&err)) return true;
+        logError(QString::fromUtf8("곡선 추종: %1").arg(err));
+        fprintf(stderr, "곡선 추종: %s\n", err.toUtf8().constData());
+        return false;
+    }
+
+    void startNextTrack() {
+        if (trackQueue_.empty()) return;
+        const Options::Track t = trackQueue_[0];
+        trackQueue_.erase(trackQueue_.begin());
+        if (!startTrack(t)) trackQueue_.clear();
+    }
+
     // 모터 끄기: 켜면 지금 관절 값에서 시작해서 중력, 관성, 마찰로 움직인다. 끄면(모터 켜짐) 지금 자세를 유지한다.
     void setMotorsOff(bool on) {
         motorsOff_ = on;
@@ -1464,6 +1565,11 @@ private:
         sim_.Step(dt);
         const simul::urdf::JointValues q = sim_.Values();
         viewer_->SetJointValues(q);
+        showMovedJoints(q);
+    }
+
+    // 시뮬레이션이 관절을 움직인 뒤 슬라이더, 토크, 상태바를 맞춘다
+    void showMovedJoints(const simul::urdf::JointValues& q) {
         panel_->ShowValues(q);
         // 모터 토크와 구조 트리의 글자는 사람이 읽는 속도면 충분하다 (초당 10번). 매 프레임 계산하고 문자열을 만들면 관절이 많은 장면에서 프레임이 떨어진다.
         if (!torqueClock_.isValid() || torqueClock_.elapsed() >= 100) {
@@ -1680,6 +1786,12 @@ private:
     QMenu* fileMenu_ = nullptr;
     QDockWidget* logDock_ = nullptr;
     SunPanel* sunPanel_ = nullptr;
+    CurveTrackPanel* trackPanel_ = nullptr;
+    QDockWidget* trackDock_ = nullptr;
+    QAction* motorsAct_ = nullptr;
+    QAction* fallAct_ = nullptr;
+    bool trackShown_ = false, fallWasOn_ = false;
+    simul::Array<Options::Track> trackQueue_;   // --track 으로 받은, 아직 실행하지 않은 시험
     QDockWidget* sunDock_ = nullptr;
     QSet<QString> loggedWarnings_;
     QStringList lastCollisions_;
@@ -1733,6 +1845,7 @@ int main(int argc, char** argv) {
     }
     w.startHidden(o);
     w.setupObjectPanel(o);
+    if (!w.runTracks(o, !o.shot.empty() || !o.shotWindow.empty()) && (!o.shot.empty() || !o.shotWindow.empty())) return 1;
     if (!o.shot.empty() || !o.shotWindow.empty()) {
         const simul::String shot = o.shot, shotWindow = o.shotWindow;
         ModelViewer* v = w.viewer();
