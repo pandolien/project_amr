@@ -1,0 +1,73 @@
+<?xml version="1.0"?>
+<!-- tools/legnet/make_legs_urdf.py 가 만든다. 직접 고치지 말 것 -->
+<robot name="legs_net">
+  <material name="legs_net_body"><color rgba="0.15 0.49 0.88 1"/></material>
+  <material name="legs_net_joint"><color rgba="0.25 0.26 0.3 1"/></material>
+  <material name="legs_net_right"><color rgba="0.96 0.45 0.19 1"/></material>
+  <link name="pelvis">
+    <inertial><origin xyz="0 0 0.03"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0.05" rpy="0 0 0"/><geometry><box size="0.14 0.26 0.1"/></geometry><material name="legs_net_body"/></visual>
+  </link>
+  <link name="l_hip1">
+    <inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0.015" rpy="0 0 0"/><geometry><cylinder radius="0.035" length="0.03"/></geometry><material name="legs_net_joint"/></visual>
+  </link>
+  <joint name="l_hip_yaw" type="revolute"><parent link="pelvis"/><child link="l_hip1"/><origin xyz="0 0.1 -0.03"/><axis xyz="0 0 1"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="l_hip2">
+    <inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><sphere radius="0.05"/></geometry><material name="legs_net_joint"/></visual>
+  </link>
+  <joint name="l_hip_roll" type="revolute"><parent link="l_hip1"/><child link="l_hip2"/><origin xyz="0 0 0"/><axis xyz="1 0 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="l_thigh">
+    <inertial><origin xyz="0 0 -0.21"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 -0.21" rpy="0 0 0"/><geometry><box size="0.08 0.07 0.34"/></geometry><material name="legs_net_body"/></visual>
+  </link>
+  <joint name="l_hip_pitch" type="revolute"><parent link="l_hip2"/><child link="l_thigh"/><origin xyz="0 0 0"/><axis xyz="0 -1 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="l_shin">
+    <inertial><origin xyz="0 0 -0.21"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="1.5707963 0 0"/><geometry><cylinder radius="0.045" length="0.09"/></geometry><material name="legs_net_joint"/></visual>
+    <visual><origin xyz="0 0 -0.21" rpy="0 0 0"/><geometry><box size="0.06 0.055 0.34"/></geometry><material name="legs_net_body"/></visual>
+  </link>
+  <joint name="l_knee" type="revolute"><parent link="l_thigh"/><child link="l_shin"/><origin xyz="0 0 -0.42"/><axis xyz="0 1 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="l_ankle">
+    <inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="1.5707963 0 0"/><geometry><cylinder radius="0.032" length="0.075"/></geometry><material name="legs_net_joint"/></visual>
+  </link>
+  <joint name="l_ankle_pitch" type="revolute"><parent link="l_shin"/><child link="l_ankle"/><origin xyz="0 0 -0.42"/><axis xyz="0 -1 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="l_foot">
+    <inertial><origin xyz="0.05 0 -0.06"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0.05 0 -0.0575" rpy="0 0 0"/><geometry><box size="0.22 0.09 0.045"/></geometry><material name="legs_net_body"/></visual>
+  </link>
+  <joint name="l_ankle_roll" type="revolute"><parent link="l_ankle"/><child link="l_foot"/><origin xyz="0 0 0"/><axis xyz="1 0 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="r_hip1">
+    <inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0.015" rpy="0 0 0"/><geometry><cylinder radius="0.035" length="0.03"/></geometry><material name="legs_net_joint"/></visual>
+  </link>
+  <joint name="r_hip_yaw" type="revolute"><parent link="pelvis"/><child link="r_hip1"/><origin xyz="0 -0.1 -0.03"/><axis xyz="0 0 1"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="r_hip2">
+    <inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><sphere radius="0.05"/></geometry><material name="legs_net_joint"/></visual>
+  </link>
+  <joint name="r_hip_roll" type="revolute"><parent link="r_hip1"/><child link="r_hip2"/><origin xyz="0 0 0"/><axis xyz="1 0 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="r_thigh">
+    <inertial><origin xyz="0 0 -0.21"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 -0.21" rpy="0 0 0"/><geometry><box size="0.08 0.07 0.34"/></geometry><material name="legs_net_right"/></visual>
+  </link>
+  <joint name="r_hip_pitch" type="revolute"><parent link="r_hip2"/><child link="r_thigh"/><origin xyz="0 0 0"/><axis xyz="0 -1 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="r_shin">
+    <inertial><origin xyz="0 0 -0.21"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="1.5707963 0 0"/><geometry><cylinder radius="0.045" length="0.09"/></geometry><material name="legs_net_joint"/></visual>
+    <visual><origin xyz="0 0 -0.21" rpy="0 0 0"/><geometry><box size="0.06 0.055 0.34"/></geometry><material name="legs_net_right"/></visual>
+  </link>
+  <joint name="r_knee" type="revolute"><parent link="r_thigh"/><child link="r_shin"/><origin xyz="0 0 -0.42"/><axis xyz="0 1 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="r_ankle">
+    <inertial><origin xyz="0 0 0"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="1.5707963 0 0"/><geometry><cylinder radius="0.032" length="0.075"/></geometry><material name="legs_net_joint"/></visual>
+  </link>
+  <joint name="r_ankle_pitch" type="revolute"><parent link="r_shin"/><child link="r_ankle"/><origin xyz="0 0 -0.42"/><axis xyz="0 -1 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+  <link name="r_foot">
+    <inertial><origin xyz="0.05 0 -0.06"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial>
+    <visual><origin xyz="0.05 0 -0.0575" rpy="0 0 0"/><geometry><box size="0.22 0.09 0.045"/></geometry><material name="legs_net_right"/></visual>
+  </link>
+  <joint name="r_ankle_roll" type="revolute"><parent link="r_ankle"/><child link="r_foot"/><origin xyz="0 0 0"/><axis xyz="1 0 0"/><limit lower="-3.1416" upper="3.1416" effort="100" velocity="30"/></joint>
+</robot>

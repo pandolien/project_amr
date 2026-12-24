@@ -35,6 +35,10 @@ void InitConsole() {
 }
 
 struct Options {
+    bool legNet = false;    // --legnet: 다리 신경망 보기 창
+    double legSpeed = 1.4;  //   시작 속도 (m/s)
+    int legIndex = 1;       //   신경망 번호 (1~3)
+    double legPhase = -1.0; //   이 박자에서 멈춰 시작 (음수면 걷는다)
     bool showFps = false;   // 화면에 FPS 와 그리기 시간을 표시
     simul::String file;
     simul::Array<simul::String> moreFiles;  // 둘째 파일부터 (모두 한 장면에 올린다)
@@ -158,6 +162,7 @@ void PrintUsage(const char* exe) {
         "  --settle           (확인용) 낙하가 끝날 때까지 진행하고 위치를 출력\n"
         "  --move x,y,z       시작할 때 오브젝트(정적 모델, 로봇 전체)를 이 위치(월드, m)로 옮김\n"
         "  파일을 여러 개 주면 모두 한 장면에 올린다.  --place 모델=x,y,z[,회전도]  모델 위치 (모델 이름은 파일 이름)\n"
+        "  --legnet [속도[,번호[,박자]]]  다리 신경망 보기: 정답 다리와 신경망 다리를 WASD 로 함께 움직인다 (걷는 속도 1.4~5.0 m/s, 신경망 1~3). 박자를 주면 제자리에서 그 자세로 멈춘다\n"
         "  --fps                      화면에 FPS 와 그리기 시간 표시\n"
         "  --ui-scale X               3D 화면 안 메뉴/트리/패널 크기 배율 (기본 1.0, 실행 중 Ctrl+= / Ctrl+- / Ctrl+0)\n"
         "  --floor 모델        그 모델을 바닥으로 지정 (다른 모델이 z=0 평면 대신 그 윗면 위로 떨어져 멈춘다). 예: --floor table\n"
@@ -215,6 +220,17 @@ int ParseArgs(int argc, char** argv, Options* o) {
         if (a == "--object-panel") { o->objPanel = true; continue; }
         if (a == "--make-marker" && hasNext) { o->makeMarker = argv[++i]; continue; }
         if (a == "--marker-dir" && hasNext) { o->makeMarkerDir = argv[++i]; continue; }
+        if (a == "--legnet") {   // --legnet [속도[,신경망 번호[,박자]]]
+            o->legNet = true;
+            if (hasNext && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                const int n = sscanf(argv[++i], "%lf,%d,%lf", &o->legSpeed, &o->legIndex, &o->legPhase);
+                if (n < 1 || o->legSpeed < 1.4 || o->legSpeed > 5.0 || o->legIndex < 1 || o->legIndex > 3 || o->legPhase >= 1.0) {
+                    fprintf(stderr, "--legnet 은 속도(1.4~5.0)[,신경망 번호(1~3)[,박자(0~1)]] 형식입니다 (예: --legnet 3.0,2)\n");
+                    return 2;
+                }
+            }
+            continue;
+        }
         if (a == "--fps") { o->showFps = true; continue; }
         if (a == "--shot" && hasNext) { o->shot = argv[++i]; continue; }
         if (a == "--shot-window" && hasNext) { o->shotWindow = argv[++i]; continue; }
@@ -599,8 +615,21 @@ int PrintInfo(const Options& o) {
 #include "CoreQt/SunPanel.h"
 #include "CoreQt/ModelViewer.h"
 #include "CoreQt/StructurePanel.h"
+#include "LegNetWindow.h"
 
 namespace {
+
+// Data 폴더 안의 하위 폴더를 찾는다: 소스의 Data(개발 중), 실행 파일 옆 Data(배포) 순서. 없으면 빈 문자열
+QString FindDataSubdir(const QString& sub) {
+    QStringList dirs;
+#ifdef SIMUL_DATA_DIR
+    dirs << QString::fromUtf8(SIMUL_DATA_DIR);
+#endif
+    dirs << QCoreApplication::applicationDirPath() + "/Data" << QCoreApplication::applicationDirPath() + "/../Data";
+    for (int i = 0; i < dirs.size(); i++)
+        if (QDir(QDir(dirs[i]).filePath(sub)).exists()) return QDir(dirs[i]).filePath(sub);
+    return QString();
+}
 
 class MainWindow : public QMainWindow {
 public:
@@ -1714,6 +1743,8 @@ int main(int argc, char** argv) {
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QApplication app(argc, argv);
+    if (o.legNet)
+        return RunLegNetWindow(FindDataSubdir("Object/legnet"), o.legSpeed, o.legIndex - 1, o.legPhase, QString::fromLocal8Bit(o.shot.c_str()), QSize(o.width, o.height));
     MainWindow w(o);
     w.show();
     if (!o.projectFile.empty()) {
