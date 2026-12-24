@@ -27,6 +27,12 @@ target_link_libraries(test_cspline PRIVATE Core)
 simul_set_warnings(test_cspline)
 add_test(NAME test_cspline COMMAND test_cspline)
 
+add_executable(test_clegnet test_clegnet.cpp)
+target_link_libraries(test_clegnet PRIVATE Core)
+simul_set_warnings(test_clegnet)
+target_compile_definitions(test_clegnet PRIVATE SIMUL_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/Data")
+add_test(NAME test_clegnet COMMAND test_clegnet)
+
 add_executable(test_cimu test_cimu.cpp)
 target_link_libraries(test_cimu PRIVATE Core)
 simul_set_warnings(test_cimu)
