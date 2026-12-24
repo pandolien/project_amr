@@ -41,7 +41,7 @@ bool LegNet::Parse(const String& text, String* error) {
     return true;
 }
 
-bool LegNet::Eval(double speed, double phase, double deg[kJoints]) const {
+bool LegNet::Eval(double speed, double phase, double deg[kJoints], Array<double>* hidden) const {
     if (!Ready()) return false;
     const double x[kInputs] = {(speed - 3.2) / 1.8, Sin(kTwoPi * phase), Cos(kTwoPi * phase)};
     const double* w = w_.data();
@@ -56,6 +56,7 @@ bool LegNet::Eval(double speed, double phase, double deg[kJoints]) const {
         for (int j = 0; j < hidden_; j++) s += w[j] * h[static_cast<size_t>(j)];
         deg[k] = s * 30.0;
     }
+    if (hidden) *hidden = h;
     return true;
 }
 
@@ -118,6 +119,18 @@ bool LegTable::Eval(double speed, double phase, double deg[kJoints]) const {
         deg[k] = x + (y - x) * u;
     }
     return true;
+}
+
+double AverageError(const LegNet& net, const LegTable& table, double speed) {
+    const int kSteps = 50;
+    double sum = 0;
+    for (int i = 0; i < kSteps; i++) {
+        double a[kJoints], b[kJoints];
+        const double p = static_cast<double>(i) / kSteps;
+        if (!net.Eval(speed, p, a) || !table.Eval(speed, p, b)) return -1.0;
+        for (int k = 0; k < kJoints; k++) sum += Abs(a[k] - b[k]);
+    }
+    return sum / (kSteps * kJoints);
 }
 
 }  // namespace legnet

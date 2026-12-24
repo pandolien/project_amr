@@ -45,6 +45,8 @@ void testSmallNet() {
     check(!net.Parse("3 1 12\n1\n2\n", &err) && err.find("28") != String::npos, "가중치가 모자라면 오류");
     check(!net.Parse("3 1 12\n1\nabc\n", &err), "숫자가 아니면 오류");
     check(net.Ready() && net.Eval(3.2, 0.25, d) && near(d[0], 3.0), "실패해도 이전 내용은 그대로");
+    Array<double> hidden;
+    check(net.Eval(3.2, 0.25, d, &hidden) && hidden.size() == 1 && near(hidden[0], h), "가운데 칸의 값");
     LegNet empty;
     check(!empty.Eval(1.4, 0, d), "읽지 않은 신경망은 계산하지 않는다");
 }
@@ -86,6 +88,24 @@ void testTrained() {
             }
         }
         check(sqrt(sum / n) < 0.7, "배운 속도에서 정답과 평균 0.7도 안");
+    }
+}
+
+// 배우는 과정: 뒤로 갈수록 정답에 가까워진다
+void testLearning() {
+    LegTable t;
+    String err;
+    t.Parse(readData("truth.csv"), &err);
+    const int steps[7] = {0, 10, 30, 100, 300, 1000, 5000};
+    for (int f = 1; f <= 3; f++) {
+        double last = 1e9;
+        for (int k = 0; k < 7; k++) {
+            LegNet net;
+            check(net.Parse(readData(Format("learn/net%d_%d.txt", f, steps[k]).c_str()), &err), "배우는 과정의 가중치를 읽는다");
+            const double e = AverageError(net, t, 1.4) + AverageError(net, t, 5.0);
+            check(e < last, "고칠수록 차이가 준다");
+            last = e;
+        }
     }
 }
 
@@ -183,6 +203,7 @@ int main() {
     testSmallNet();
     testTable();
     testTrained();
+    testLearning();
     testWalk();
     if (g_fail == 0) printf("test_clegnet: 통과\n");
     return g_fail == 0 ? 0 : 1;

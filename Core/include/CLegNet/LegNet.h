@@ -28,7 +28,8 @@ public:
     bool Ready() const { return hidden_ > 0; }
     int Hidden() const { return hidden_; }
     int WeightCount() const { return static_cast<int>(w_.size()); }
-    bool Eval(double speed, double phase, double deg[kJoints]) const;   // 읽은 가중치가 없으면 false
+    // 읽은 가중치가 없으면 false. hidden 을 주면 가운데 칸들의 값(-1 ~ 1)도 돌려준다 (그림용)
+    bool Eval(double speed, double phase, double deg[kJoints], Array<double>* hidden = nullptr) const;
 
 private:
     int hidden_;
@@ -53,6 +54,9 @@ private:
     int nearest(double speed) const;
     Array<Set> sets_;
 };
+
+// 한 주기 동안 신경망과 정답의 각도 차이 평균 (도, 절댓값). 계산할 수 없으면 -1
+double AverageError(const LegNet& net, const LegTable& table, double speed);
 
 }  // namespace legnet
 }  // namespace simul

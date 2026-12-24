@@ -4,11 +4,15 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLocale>
 #include <QPainter>
+#include <QPushButton>
 #include <QResizeEvent>
 #include <QShortcut>
 #include <QTimer>
+#include <QVBoxLayout>
 #include <stdio.h>
 
 #include "CBase/File.h"
@@ -29,15 +33,51 @@ bool readText(const QString& path, simul::String* out, QString* error) {
     return true;
 }
 
+const int kSteps[LegNetWindow::kStages] = {0, 10, 30, 100, 300, 1000, 5000, 20000};   // 배운 정도마다 가중치를 고친 횟수
+
 }  // namespace
 
 LegNetWindow::LegNetWindow(QWidget* parent)
-    : QWidget(parent), view_(new SimulView(this, 0)), backend_(view_->viewer()), engine_(&backend_), runner_(new SimulRunner(&engine_, this)), net_(0), camX_(0), camY_(0), text_(new QLabel(this)) {
+    : QWidget(parent), view_(new SimulView(this, 0)), backend_(view_->viewer()), engine_(&backend_), runner_(new SimulRunner(&engine_, this)), net_(0), stage_(kStages - 1), error_(0), errorSpeed_(-1), camX_(0), camY_(0),
+      side_(new QWidget(this)), panel_(new LegNetPanel(side_)), stageSlider_(new QSlider(Qt::Horizontal, side_)), stageText_(new QLabel(side_)), keys_(new QLabel(this)) {
     setWindowTitle(QString::fromUtf8("다리 신경망 보기"));
     engine_.SetListener(&walk_);
-    text_->setTextFormat(Qt::RichText);
-    text_->setAttribute(Qt::WA_TransparentForMouseEvents);
-    text_->setStyleSheet("QLabel { background: rgba(20,22,28,200); color: #f0f0f0; padding: 10px 14px; border-radius: 6px; font-size: 15px; }");
+    keys_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    keys_->setStyleSheet("QLabel { background: rgba(20,22,28,190); color: #e6e8ec; padding: 7px 12px; font-size: 14px; }");
+
+    side_->setAutoFillBackground(true);
+    side_->setStyleSheet("QWidget { background: #1f222a; color: #eeeff2; font-size: 14px; }"
+                         "QPushButton { background: #3a3f4c; border: none; border-radius: 5px; padding: 10px 4px; font-weight: bold; } QPushButton:hover { background: #4b5162; } QPushButton:pressed { background: #5d6478; }"
+                         "QSlider::groove:horizontal { height: 8px; background: #4b5162; border-radius: 4px; } QSlider::sub-page:horizontal { background: #ffd640; border-radius: 4px; }"
+                         "QSlider::handle:horizontal { width: 22px; height: 22px; margin: -7px 0; background: #ffffff; border-radius: 11px; }");
+    QVBoxLayout* col = new QVBoxLayout(side_);
+    col->setContentsMargins(0, 8, 0, 12);
+    col->addWidget(panel_, 1);
+    QVBoxLayout* low = new QVBoxLayout;
+    low->setContentsMargins(14, 0, 14, 0);
+    low->addWidget(stageText_);
+    stageSlider_->setRange(0, kStages - 1);
+    stageSlider_->setPageStep(1);
+    stageSlider_->setValue(stage_);
+    stageSlider_->setFocusPolicy(Qt::NoFocus);   // 키는 모두 다리를 움직이는 데 쓴다
+    stageSlider_->setMinimumHeight(28);
+    connect(stageSlider_, &QSlider::valueChanged, this, [this](int v) { SetStage(v); });
+    low->addWidget(stageSlider_);
+    QLabel* hint = new QLabel(QString::fromUtf8("← 배우기 전        끌어서 비교하기        다 배움 →"), side_);
+    hint->setAlignment(Qt::AlignCenter);
+    hint->setStyleSheet("color: #a8adb8; font-size: 13px;");
+    low->addWidget(hint);
+    QHBoxLayout* row = new QHBoxLayout;
+    const struct { const char* name; double speed; } buttons[3] = {{"걷기", 1.4}, {"안 배운 3.0", 3.0}, {"뛰기", 5.0}};
+    for (int i = 0; i < 3; i++) {
+        QPushButton* b = new QPushButton(QString::fromUtf8(buttons[i].name), side_);
+        b->setFocusPolicy(Qt::NoFocus);
+        const double v = buttons[i].speed;
+        connect(b, &QPushButton::clicked, this, [this, v]() { WalkInPlace(v); });
+        row->addWidget(b, 1);
+    }
+    low->addLayout(row);
+    col->addLayout(low);
     for (int i = 0; i < 5; i++) held_[i] = false;
     connect(runner_, &SimulRunner::ticked, this, [this](double) { onTick(); });
     addKey(Qt::Key_BracketRight, &LegNetWindow::faster);
@@ -75,6 +115,7 @@ bool LegNetWindow::eventFilter(QObject* obj, QEvent* e) {
         }
         if (slot >= 0) {
             if (!k->isAutoRepeat()) held_[slot] = e->type() == QEvent::KeyPress;
+            if (slot < 4 && held_[slot]) walk_.SetInPlace(false);   // 움직이는 키를 누르면 제자리 걷기를 끝낸다
             drive();
             return true;
         }
@@ -99,16 +140,17 @@ void LegNetWindow::onTick() {
 bool LegNetWindow::Load(const QString& dir, QString* error) {
     const QDir d(dir);
     simul::String text, err;
-    simul::legnet::LegTable table;
     if (!readText(d.filePath("truth.csv"), &text, error)) return false;
-    if (!table.Parse(text, &err)) { *error = "truth.csv: " + ToQ(err); return false; }
-    walk_.SetTable(table);
+    if (!table_.Parse(text, &err)) { *error = "truth.csv: " + ToQ(err); return false; }
+    walk_.SetTable(table_);
     for (int i = 0; i < kNets; i++) {
-        const QString name = QString("net%1.txt").arg(i + 1);
-        if (!readText(d.filePath(name), &text, error)) return false;
-        if (!nets_[i].Parse(text, &err)) { *error = name + ": " + ToQ(err); return false; }
+        for (int s = 0; s < kStages; s++) {
+            const QString name = s == kStages - 1 ? QString("net%1.txt").arg(i + 1) : QString("learn/net%1_%2.txt").arg(i + 1).arg(kSteps[s]);
+            if (!readText(d.filePath(name), &text, error)) return false;
+            if (!nets_[i][s].Parse(text, &err)) { *error = name + ": " + ToQ(err); return false; }
+        }
     }
-    walk_.SetNet(nets_[net_]);
+    useNet();
 
     ModelViewer* v = view_->viewer();
     v->SetFallEnabled(false);
@@ -128,7 +170,7 @@ bool LegNetWindow::Load(const QString& dir, QString* error) {
 void LegNetWindow::Start() {
     runner_->StepOnce();   // 첫 자세를 잡고
     runner_->StepOnce();   // (명령은 다음 틱에 적용된다)
-    view_->viewer()->SetCamera(dhVector(0, 0, 0.5f), 3.2, -1.5707963, 0.12);   // 옆에서: 오른쪽이 앞
+    view_->viewer()->SetCamera(dhVector(0, 0, 0.5f), 3.6, -1.5707963, 0.12);   // 옆에서: 오른쪽이 앞
     runner_->Start();
 }
 
@@ -136,8 +178,23 @@ void LegNetWindow::SetSpeed(double v) { walk_.SetSpeed(static_cast<double>(qRoun
 void LegNetWindow::SelectNet(int i) {
     if (i < 0 || i >= kNets) return;
     net_ = i;
-    walk_.SetNet(nets_[i]);
+    useNet();
+}
+void LegNetWindow::SetStage(int s) {
+    if (s < 0 || s >= kStages) return;
+    stage_ = s;
+    if (stageSlider_->value() != s) stageSlider_->setValue(s);
+    useNet();
+}
+void LegNetWindow::useNet() {
+    walk_.SetNet(nets_[net_][stage_]);
+    errorSpeed_ = -1;
     refreshText();
+}
+void LegNetWindow::WalkInPlace(double v) {
+    walk_.SetInPlace(true);
+    walk_.SetPaused(false);
+    SetSpeed(v);
 }
 void LegNetWindow::toggleInPlace() { walk_.SetInPlace(!walk_.InPlace()); refreshText(); }
 void LegNetWindow::HoldPhase(double p) { walk_.SetInPlace(true); walk_.SetPhase(p); walk_.SetPaused(true); }
@@ -145,41 +202,51 @@ void LegNetWindow::togglePause() { walk_.SetPaused(!walk_.Paused()); refreshText
 void LegNetWindow::toggleSlow() { walk_.SetTimeScale(walk_.TimeScale() < 1.0 ? 1.0 : 0.25); refreshText(); }
 
 void LegNetWindow::refreshText() {
-    using simul::legnet::kLeftKnee;
-    using simul::legnet::kRightKnee;
-    const double* t = walk_.TruthDeg();
-    const double* n = walk_.NetDeg();
-    const bool learned = walk_.SpeedLearned();
-    const double cycle = simul::sim::LegWalk::CycleSeconds(walk_.NetSpeed());
-    const bool standing = !walk_.InPlace() && walk_.Velocity() == 0;
-    QString s = QString::fromUtf8("<b>%1 m/s</b> %2 &nbsp; 한 주기 %3초 &nbsp; 박자 %4%5")
-                    .arg(walk_.InPlace() ? walk_.Speed() : walk_.Velocity(), 0, 'f', 1)
-                    .arg(QString::fromUtf8(standing ? "(서 있음)" : walk_.InPlace() && learned ? "제자리 (배운 속도)" : walk_.InPlace() ? "제자리 <span style='color:#ffb35c'>(안 배운 속도)</span>" : learned ? "(배운 속도)" : "<span style='color:#ffb35c'>(안 배운 속도)</span>"))
-                    .arg(cycle, 0, 'f', 2)
-                    .arg(walk_.Phase(), 0, 'f', 2)
-                    .arg(QString::fromUtf8(walk_.Paused() ? " &nbsp; [멈춤]" : (walk_.TimeScale() < 1.0 ? " &nbsp; [1/4 빠르기]" : "")));
-    s += QString::fromUtf8("<br>왼쪽 회색 = 정답 %1 m/s%2 &nbsp; 오른쪽 색깔 = 신경망 %3번 (파랑 왼다리, 주황 오른다리)")
-             .arg(walk_.TruthSpeed(), 0, 'f', 1)
-             .arg(QString::fromUtf8(learned ? "" : " (가장 가까운 속도)"))
-             .arg(net_ + 1);
-    s += QString::fromUtf8("<br>왼무릎: 정답 %1°, 신경망 %2°").arg(t[kLeftKnee], 0, 'f', 0).arg(n[kLeftKnee], 0, 'f', 0);
-    if (n[kLeftKnee] < -2.0 || n[kRightKnee] < -2.0) s += QString::fromUtf8(" &nbsp; <span style='color:#ff7b6b'>무릎이 거꾸로 꺾임</span>");
-    if (!walk_.LastError().empty()) s += "<br><span style='color:#ff7b6b'>" + ToQ(walk_.LastError()).toHtmlEscaped() + "</span>";
-    s += QString::fromUtf8("<br><span style='color:#b8bcc6'>W A S D 또는 화살표 이동 &nbsp; Shift 달리기 5.0 &nbsp; [ ] 걷는 속도 %1 m/s<br>1 2 3 신경망 바꾸기 &nbsp; T 제자리 걷기 &nbsp; F 느리게 &nbsp; Space 멈춤 &nbsp; 마우스로 돌려 보기</span>").arg(walk_.Speed(), 0, 'f', 1);
-    text_->setText(s);
-    text_->adjustSize();
-    text_->move(12, 12);
-    text_->raise();
+    LegNetPanel::View v;
+    v.speed = walk_.NetSpeed();
+    v.phase = walk_.Phase();
+    v.learned = walk_.SpeedLearned();
+    v.standing = !walk_.InPlace() && walk_.Velocity() == 0;
+    if (v.learned && errorSpeed_ != v.speed) {
+        error_ = simul::legnet::AverageError(nets_[net_][stage_], table_, v.speed);
+        errorSpeed_ = v.speed;
+    }
+    v.error = error_;
+    double deg[simul::legnet::kJoints];
+    nets_[net_][stage_].Eval(v.speed, v.phase, deg, &v.hidden);
+    if (v.standing) for (size_t j = 0; j < v.hidden.size(); j++) v.hidden[j] = 0;   // 서 있을 때는 신경망을 쓰지 않는다
+    for (int k = 0; k < simul::legnet::kJoints; k++) {
+        v.net[k] = walk_.NetDeg()[k];
+        v.truth[k] = walk_.TruthDeg()[k];
+    }
+    panel_->Show(v);
+
+    const QString step = QLocale(QLocale::English).toString(kSteps[stage_]);
+    stageText_->setText(stage_ == 0 ? QString::fromUtf8("<b>배우기 전</b> (아무 숫자나 넣은 상태)")
+                                    : QString::fromUtf8("<b>%1번 고침</b>%2").arg(step, QString::fromUtf8(stage_ == kStages - 1 ? " (다 배움)" : " (배우는 중)")));
+
+    QString s = QString::fromUtf8("왼쪽 회색 = 정답,  오른쪽 색깔 = 신경망 %1번%2\nWASD 움직이기   Shift 달리기   Space 멈춤   F 느리게   1 2 3 신경망 바꾸기")
+                    .arg(net_ + 1)
+                    .arg(QString::fromUtf8(walk_.Paused() ? "   [멈춤]" : (walk_.TimeScale() < 1.0 ? "   [느리게]" : "")));
+    if (!walk_.LastError().empty()) s += "\n" + ToQ(walk_.LastError());
+    if (keys_->text() != s) {
+        keys_->setText(s);
+        layoutAll();
+    }
 }
 
-void LegNetWindow::resizeEvent(QResizeEvent* e) { view_->setGeometry(QRect(QPoint(0, 0), e->size())); }
-
-QImage LegNetWindow::Grab() {
-    QImage img = view_->viewer()->grabFramebuffer();
-    QPainter p(&img);
-    p.drawPixmap(text_->pos(), text_->grab());
-    return img;
+void LegNetWindow::layoutAll() {
+    const int sideW = 360;
+    view_->setGeometry(0, 0, width() - sideW, height());
+    side_->setGeometry(width() - sideW, 0, sideW, height());
+    keys_->adjustSize();
+    keys_->move(10, 10);
+    keys_->raise();
 }
+
+void LegNetWindow::resizeEvent(QResizeEvent*) { layoutAll(); }
+
+QImage LegNetWindow::Grab() { return grab().toImage(); }
 
 int RunLegNetWindow(const QString& dir, double speed, int net, double phase, const QString& shot, const QSize& size) {
     LegNetWindow w;
@@ -191,6 +258,8 @@ int RunLegNetWindow(const QString& dir, double speed, int net, double phase, con
     w.SetSpeed(speed);
     w.SelectNet(net);
     if (phase >= 0) w.HoldPhase(phase);
+    else w.WalkInPlace(speed);   // 열자마자 걷는 모습이 보이게
+    w.setMinimumSize(900, 660);
     w.resize(size);
     w.show();
     w.Start();

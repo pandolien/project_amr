@@ -96,6 +96,16 @@ double gradCheck(LegNet& net, const std::vector<Row>& d) {
     return worst;
 }
 
+const int SNAPS = 7;
+const int SNAP_AT[SNAPS] = {0, 10, 30, 100, 300, 1000, 5000};
+
+void saveWeights(LegNet& net, int hidden, const std::string& path) {
+    std::ofstream f(path);
+    f.precision(10);
+    f << NI << " " << hidden << " " << NO << "\n";
+    for (int i = 0; i < net.size(); i++) f << net.weights()[i] << "\n";
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) { std::printf("사용: train <표.csv> <폴더> [칸] [시드] [full|holdout|nophase]\n"); return 1; }
     const std::string out = argv[2], mode = argc > 5 ? argv[5] : "full";
@@ -134,6 +144,8 @@ int main(int argc, char** argv) {
         const double L = loss(net, train, &g);
         if (t < 100 ? t % 5 == 0 : t % 100 == 0) log << t << "," << std::sqrt(L) * OUT_SCALE << "\n";
         if (t == 0 || t == 100 || t == 1000 || t == 5000 || t == STEPS) std::printf("  %6d번: 평균 오차 %.2f도\n", t, std::sqrt(L) * OUT_SCALE);
+        for (int k = 0; k < SNAPS; k++)
+            if (t == SNAP_AT[k]) saveWeights(net, hidden, out + "/weights_" + mode + "_" + std::to_string(t) + ".txt");   // 배우는 과정 보기용
         if (t == STEPS) break;
         const double lr = 0.01 * (t < STEPS / 2 ? 1.0 : 2.0 * (STEPS - t) / STEPS);   // 뒤로 갈수록 살살
         for (int i = 0; i < net.size(); i++) {
@@ -158,9 +170,6 @@ int main(int argc, char** argv) {
         for (int k = 0; k < NO; k++) p << "," << y[k] * OUT_SCALE;
         p << "\n";
     }
-    std::ofstream wf(out + "/weights_" + mode + ".txt");
-    wf.precision(10);
-    wf << NI << " " << hidden << " " << NO << "\n";
-    for (int i = 0; i < net.size(); i++) wf << net.weights()[i] << "\n";
+    saveWeights(net, hidden, out + "/weights_" + mode + ".txt");
     return 0;
 }
